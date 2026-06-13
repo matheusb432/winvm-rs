@@ -1,6 +1,12 @@
-use std::process::exit;
+use clap::Parser;
+use winvm_rs::{Cli, run};
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    exit(winvm_rs::run(&args) as i32);
+    match run(Cli::parse()) {
+        Ok(code) => std::process::exit(code),
+        Err(e) => {
+            eprintln!("Error: {e:#}");
+            std::process::exit(1);
+        }
+    }
 }

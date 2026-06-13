@@ -1,39 +1,39 @@
-//! winvm-rs - CLI skeleton: arg routing + a machine-readable exit-code contract.
+//! winvm-rs - CLI built on clap-derive (ADR-0002): the `Cli`/`Command` structs are the
+//! single source of truth for `--help`/`--version`/validation. Replace the placeholder
+//! `Command` variants with the real surface. Data goes to stdout; diagnostics and the exit
+//! code are the machine signal.
 
-/// Process exit codes. Stable contract every caller (and justfile shim) depends on.
-/// Extend with command-specific codes as the tool grows (keep 0/1/2 stable).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(i32)]
-pub enum ExitCode {
-    Ok = 0,
-    Internal = 1,
-    Usage = 2,
+use clap::{Parser, Subcommand};
+
+/// winvm-rs — spin up a lean Windows 11 test VM from Linux.
+#[derive(Parser)]
+#[command(name = "winvm-rs", version, about, long_about = None, arg_required_else_help = true)]
+pub struct Cli {
+    #[command(subcommand)]
+    pub command: Command,
 }
 
-const HELP: &str = "\
-winvm-rs - a CLI
+/// Subcommands. Placeholder surface — swap in real commands as the tool grows.
+#[derive(Subcommand)]
+pub enum Command {
+    /// Greet someone (placeholder; remove once real commands land).
+    Hello {
+        /// Who to greet.
+        #[arg(default_value = "world")]
+        name: String,
+    },
+}
 
-USAGE:
-    winvm-rs <command> [args]
-
-FLAGS:
-    -h, --help       Show this help
-    -V, --version    Show version";
-
-/// Route argv (already stripped of argv[0]) to an [`ExitCode`].
-pub fn run(args: &[String]) -> ExitCode {
-    match args.first().map(String::as_str) {
-        None | Some("-h") | Some("--help") | Some("help") => {
-            println!("{HELP}");
-            ExitCode::Ok
-        }
-        Some("-V") | Some("--version") => {
-            println!("winvm-rs {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::Ok
-        }
-        Some(other) => {
-            eprintln!("[winvm-rs]: unknown command '{other}' (try `winvm-rs --help`)");
-            ExitCode::Usage
+/// Dispatches the parsed CLI and returns the process exit code.
+///
+/// # Errors
+///
+/// Propagates any error a subcommand bubbles up; `main` maps it to exit code 1.
+pub fn run(cli: Cli) -> anyhow::Result<i32> {
+    match cli.command {
+        Command::Hello { name } => {
+            println!("hello, {name}");
+            Ok(0)
         }
     }
 }
@@ -41,27 +41,22 @@ pub fn run(args: &[String]) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
 
     #[test]
-    fn exit_code_values_are_stable() {
-        assert_eq!(ExitCode::Ok as i32, 0);
-        assert_eq!(ExitCode::Internal as i32, 1);
-        assert_eq!(ExitCode::Usage as i32, 2);
+    fn hello_defaults_to_world_and_exits_ok() {
+        let cli = Cli::try_parse_from(["winvm-rs", "hello"]).unwrap();
+        assert_eq!(run(cli).unwrap(), 0);
     }
 
     #[test]
-    fn no_args_and_help_exit_ok() {
-        assert_eq!(run(&[]), ExitCode::Ok);
-        assert_eq!(run(&["--help".into()]), ExitCode::Ok);
+    fn unknown_command_is_rejected_by_clap() {
+        assert!(Cli::try_parse_from(["winvm-rs", "bogus"]).is_err());
     }
 
     #[test]
-    fn version_flag_exits_ok() {
-        assert_eq!(run(&["--version".into()]), ExitCode::Ok);
-    }
-
-    #[test]
-    fn unknown_command_is_usage() {
-        assert_eq!(run(&["bogus".into()]), ExitCode::Usage);
+    fn no_args_is_rejected_by_clap() {
+        // arg_required_else_help -> clap shows help and errors instead of dispatching.
+        assert!(Cli::try_parse_from(["winvm-rs"]).is_err());
     }
 }

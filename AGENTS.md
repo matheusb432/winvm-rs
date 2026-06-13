@@ -1,21 +1,26 @@
 # winvm-rs
 
-`winvm-rs` is a standalone Rust CLI. (Describe what it does here.)
+`winvm-rs` is a standalone Rust CLI: a thin wrapper that spins up a lean Windows 11 VM from
+Linux for testing release builds of desktop apps (e.g. wne). The backend VM provider is not
+yet selected — `src/` is a clap skeleton, no lifecycle commands yet.
 
 ## Architecture
 
-- `src/lib.rs` - `run(args) -> ExitCode` + the `ExitCode` enum (machine-readable exit-code
-  contract). `src/main.rs` is a thin `process::exit` shim.
+- Built on **clap-derive** (ADR-0002): the `Cli`/`Command` structs in `src/lib.rs` are the
+  single source of truth for `--help`/`--version`/validation — no hand-curated help.
+- `src/lib.rs` - `Cli` (clap `Parser`) + `Command` (clap `Subcommand`) +
+  `run(cli) -> anyhow::Result<i32>`. `src/main.rs` parses argv and maps the result to a
+  `process::exit` code.
 
 ## Exit Codes
 
 | Code | Meaning |
 |---|---|
 | 0 | success |
-| 1 | unexpected/internal |
-| 2 | usage/bad args |
+| 1 | unexpected/internal (any `Err` from `run`) |
+| 2 | usage/bad args (emitted by clap) |
 
-Extend with command-specific codes as the tool grows; keep 0/1/2 stable.
+`run` returns `Ok(code)` for success codes; keep 0/1/2 stable as the tool grows.
 
 ## Maintenance
 
