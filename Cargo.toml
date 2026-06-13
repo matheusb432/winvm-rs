@@ -1,0 +1,19 @@
+[package]
+name = "winvm-rs"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "winvm-rs"
+path = "src/main.rs"
+
+[lib]
+name = "winvm_rs"
+path = "src/lib.rs"
+
+[dependencies]
+anyhow = "1"
+
+[profile.release]
+strip = true
