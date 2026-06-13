@@ -27,8 +27,8 @@ Extend with command-specific codes as the tool grows; keep 0/1/2 stable.
 
 ## Repo Skills
 
-This template bundles a consolidated Rust `.agents/skills/` roster so a freshly scaffolded
-project works standalone:
+The Rust skills below are global (provided by the agent harness) — reference them by name;
+do NOT vendor them into `.agents/skills/`:
 
 - General Rust skills: `rust-style`, `rust-error-handling`, `rust-type-design`,
   `rust-generics-traits`, `rust-concurrency`, `rust-performance`, `rust-crates`.
