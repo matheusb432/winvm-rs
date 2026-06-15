@@ -9,19 +9,30 @@ not yet selected; implement real commands in `src/` once it is.
 
 ## Requirements
 
-`just`, PowerShell 7 (`pwsh`), the Rust toolchain (`cargo`). scoop (Windows) or `~/.local/bin` (Ubuntu).
+`just`, the Rust toolchain (`cargo`), and ShellSpec (for the install suite). Linux-first; the
+binary lands in `~/.local/bin`. No PowerShell.
+
+ShellSpec install (user-local):
+
+```sh
+git clone --depth 1 https://github.com/shellspec/shellspec ~/.local/lib/shellspec
+ln -sfn ~/.local/lib/shellspec/shellspec ~/.local/bin/shellspec
+```
 
 ## Build & Install
 
-```bash
+```sh
 just build        # cargo build --release -> target/release/winvm-rs[.exe]
-just install      # idempotent: build + place on PATH (Windows + Ubuntu)
-just uninstall    # remove the binary (-RemoveConfig also deletes config; confirms)
-just test         # cargo test + install Pester suite
+just install      # idempotent: build + place on PATH (Linux; Windows via Git Bash)
+just uninstall    # remove the binary (--remove-config also deletes config; confirms)
+just test         # cargo test + install ShellSpec suite
 ```
+
+On Ubuntu, `./install-winvm-rs.sh` additionally ensures `~/.local/bin` is on your `PATH`.
+Override the install directory with `WINVM_RS_BINDIR`.
 
 ## Layout
 
 - `src/` - `lib.rs` (`Cli`/`Command` clap structs + `run()`), `main.rs` (thin entrypoint). `tests/cli.rs` (assert_cmd behavior tests).
-- `scripts/install.ps1` (+ tests) - idempotent install/uninstall. `install-winvm-rs.sh` (Ubuntu), `winvm-rs.json` (scoop).
-- `_lib.ps1`, `taplo.toml`, `.agents/skills/` (repo-local skills only — global Rust skills are referenced in AGENTS.md, not vendored), `docs/`.
+- `scripts/install.sh` - idempotent install/uninstall library (unit-tested by `spec/install_spec.sh`). `install-winvm-rs.sh` (Ubuntu PATH bootstrap).
+- `spec/` - ShellSpec suite (`.shellspec`, `spec_helper.sh`). `taplo.toml`, `.agents/skills/` (repo-local skills only — global Rust skills are referenced in AGENTS.md, not vendored), `docs/`.

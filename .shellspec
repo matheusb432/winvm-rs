@@ -1,0 +1,8 @@
+--require spec_helper
+# install.sh is a bash script (BASH_SOURCE, local); run specs under bash, not /bin/sh.
+--shell bash
+
+## Default kcov (coverage) options
+# --kcov-options "--include-path=. --path-strip-level=1"
+# --kcov-options "--include-pattern=.sh"
+# --kcov-options "--exclude-pattern=/.shellspec,/spec/,/coverage/,/report/"

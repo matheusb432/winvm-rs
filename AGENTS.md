@@ -25,10 +25,11 @@ yet selected — `src/` is a clap skeleton, no lifecycle commands yet.
 ## Maintenance
 
 - Build: `just build` (release binary `target/release/winvm-rs[.exe]`).
-- Test: `just test` = `cargo test` + the install Pester suite. Run before committing.
+- Test: `just test` = `cargo test` + the install ShellSpec suite (`spec/`). Run before committing.
+  ShellSpec must be on PATH — install: `git clone --depth 1 https://github.com/shellspec/shellspec ~/.local/lib/shellspec && ln -sfn ~/.local/lib/shellspec/shellspec ~/.local/bin/shellspec`.
 - Format TOML: `just fmt` / `just fmt-check` (taplo).
 - Install the global shim: `just install`; refresh after a rebuild: `just update`; remove: `just uninstall`.
-- Cross-platform: Windows 11 + Ubuntu 24.04 (pwsh 7).
+- Cross-platform: Ubuntu 24.04 (primary) + Windows 11 via Git Bash / MSYS2. **No PowerShell** — toolchain is bash + ShellSpec + cargo.
 
 ## Repo Skills
 
@@ -48,8 +49,21 @@ in plans, tags, fixtures, or harness metadata instead.
 
 ## Rules
 
+- **Linux compatibility is a hard requirement for all tooling/code** — Ubuntu 24.04 is the
+  primary dev host; Windows 11 via Git Bash / MSYS2 is the secondary target. justfile recipes and
+  `scripts/` are bash/POSIX; **no PowerShell**, no hardcoded `C:\`/`USERPROFILE` paths;
+  `install.sh`, the ShellSpec suite, and cargo tests must not assume `.exe` names or a host OS —
+  detect with `uname` (`cli_exe_suffix`), never silently fail. Fix Windows-only assumptions on sight.
 - **Comments: brief, only when WHY is non-obvious.** Single-line Better-Comments markers
   (`// !` / `// ?` / `// *` / `// TODO:`). No doc blocks.
 - **Never push agentically** - pushes are human-only. Commit locally.
 - **Commit style (conventional).** `type(scope?): subject` - lowercase; no trailing period.
 - **Respond in English.** Code follows Rust conventions.
+
+## Claude Code skill bridge
+
+`.claude/skills` is a generated, gitignored symlink to `.agents/skills` (Claude Code cannot scan
+`.agents/` natively; Codex reads it directly). `just bootstrap` recreates it with a bash symlink
+(`ln -sfn ../.agents/skills .claude/skills`) — no PowerShell. If the skills directory was just
+created, restart Claude Code to pick it up. Portable skills always live in `.agents/skills/` —
+never as a real `.claude/skills/` directory.
