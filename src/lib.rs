@@ -1,9 +1,16 @@
-//! winvm-rs - CLI built on clap-derive (ADR-0002): the `Cli`/`Command` structs are the
-//! single source of truth for `--help`/`--version`/validation. Replace the placeholder
-//! `Command` variants with the real surface. Data goes to stdout; diagnostics and the exit
+//! winvm-rs — spin up a lean Windows 11 test VM from Linux. CLI built on clap-derive (ADR-0002):
+//! the `Cli`/`Command` structs are the single source of truth for `--help`/`--version`/validation.
+//! The command surface depends only on the [`provider::Provider`] seam (ADR-0001), so the VM
+//! backend can change without touching commands. Data goes to stdout; diagnostics and the exit
 //! code are the machine signal.
 
+use std::path::PathBuf;
+
 use clap::{Parser, Subcommand};
+
+use crate::provider::{Provider, VmConfig, dockur::Dockur};
+
+pub mod provider;
 
 /// winvm-rs — spin up a lean Windows 11 test VM from Linux.
 #[derive(Parser)]
@@ -13,50 +20,87 @@ pub struct Cli {
     pub command: Command,
 }
 
-/// Subcommands. Placeholder surface — swap in real commands as the tool grows.
+/// VM lifecycle commands. Each maps 1:1 to a [`provider::Provider`] method.
 #[derive(Subcommand)]
 pub enum Command {
-    /// Greet someone (placeholder; remove once real commands land).
-    Hello {
-        /// Who to greet.
-        #[arg(default_value = "world")]
-        name: String,
+    /// Provision a new lean Windows 11 VM (first-time install — slow).
+    Create,
+    /// Start the Windows VM.
+    Up,
+    /// Stop the Windows VM.
+    Down,
+    /// Show the VM's current state.
+    Status,
+    /// Copy a release build into the VM and run it.
+    Test {
+        /// Path to the build artifact (e.g. the `.exe`) to run inside the VM.
+        artifact: PathBuf,
     },
 }
 
-/// Dispatches the parsed CLI and returns the process exit code.
+/// Dispatches the parsed CLI to the selected provider and returns the process exit code.
 ///
 /// # Errors
 ///
-/// Propagates any error a subcommand bubbles up; `main` maps it to exit code 1.
+/// Propagates any [`provider::ProviderError`] the backend bubbles up; `main` maps it to exit
+/// code 1.
 pub fn run(cli: Cli) -> anyhow::Result<i32> {
+    // ? one backend today -> construct it concretely (ADR-0001); runtime selection would move
+    // ? this to a `Box<dyn Provider>` or a provider enum.
+    let provider = Dockur::new(VmConfig::default());
     match cli.command {
-        Command::Hello { name } => {
-            println!("hello, {name}");
-            Ok(0)
-        }
+        Command::Create => provider.create()?,
+        Command::Up => provider.up()?,
+        Command::Down => provider.down()?,
+        Command::Status => println!("{}", provider.status()?),
+        Command::Test { artifact } => provider.test(&artifact)?,
     }
+    Ok(0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::Parser;
 
     #[test]
-    fn hello_defaults_to_world_and_exits_ok() {
-        let cli = Cli::try_parse_from(["winvm-rs", "hello"]).unwrap();
-        assert_eq!(run(cli).unwrap(), 0);
+    fn lifecycle_commands_parse() {
+        for cmd in ["create", "up", "down", "status"] {
+            assert!(
+                Cli::try_parse_from(["winvm-rs", cmd]).is_ok(),
+                "`{cmd}` should parse"
+            );
+        }
     }
 
     #[test]
-    fn unknown_command_is_rejected_by_clap() {
+    fn test_command_takes_an_artifact_path() {
+        let cli = Cli::try_parse_from(["winvm-rs", "test", "build/app.exe"]).unwrap();
+        let Command::Test { artifact } = cli.command else {
+            panic!("expected the `test` command");
+        };
+        assert_eq!(artifact, PathBuf::from("build/app.exe"));
+    }
+
+    #[test]
+    fn test_requires_an_artifact() {
+        assert!(Cli::try_parse_from(["winvm-rs", "test"]).is_err());
+    }
+
+    #[test]
+    fn unknown_command_is_rejected() {
         assert!(Cli::try_parse_from(["winvm-rs", "bogus"]).is_err());
     }
 
     #[test]
-    fn no_args_is_rejected_by_clap() {
+    fn no_args_is_rejected() {
         // arg_required_else_help -> clap shows help and errors instead of dispatching.
         assert!(Cli::try_parse_from(["winvm-rs"]).is_err());
+    }
+
+    #[test]
+    fn create_dispatches_to_the_unimplemented_provider() {
+        let cli = Cli::try_parse_from(["winvm-rs", "create"]).unwrap();
+        // The stub provider returns NotImplemented; run() surfaces it as an error (exit 1).
+        assert!(run(cli).is_err());
     }
 }

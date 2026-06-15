@@ -1,16 +1,20 @@
 # winvm-rs
 
 `winvm-rs` is a standalone Rust CLI: a thin wrapper that spins up a lean Windows 11 VM from
-Linux for testing release builds of desktop apps (e.g. wne). The backend VM provider is not
-yet selected — `src/` is a clap skeleton, no lifecycle commands yet.
+Linux for testing release builds of desktop apps (e.g. wne). The VM backend is **dockur/windows**
+(Docker + KVM, Win11 LTSC; ADR-0001); `src/` exposes the VM lifecycle (`create`/`up`/`down`/`status`/`test`)
+over a backend-agnostic `Provider` seam — the dockur adapter is stubbed, automation pending.
 
 ## Architecture
 
 - Built on **clap-derive** (ADR-0002): the `Cli`/`Command` structs in `src/lib.rs` are the
   single source of truth for `--help`/`--version`/validation — no hand-curated help.
-- `src/lib.rs` - `Cli` (clap `Parser`) + `Command` (clap `Subcommand`) +
-  `run(cli) -> anyhow::Result<i32>`. `src/main.rs` parses argv and maps the result to a
-  `process::exit` code.
+- `src/lib.rs` - `Cli` (clap `Parser`) + `Command` (clap `Subcommand`, the VM lifecycle) +
+  `run(cli) -> anyhow::Result<i32>` dispatching through the `Provider` seam. `src/main.rs` parses
+  argv and maps the result to a `process::exit` code.
+- `src/provider.rs` - the backend-agnostic `Provider` trait + `VmStatus` / `ProviderError` /
+  `VmConfig` / `WinVersion` (ADR-0001). `src/provider/dockur.rs` - the dockur/windows adapter
+  (stubbed; automation = the project task).
 
 ## Exit Codes
 
