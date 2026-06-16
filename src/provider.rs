@@ -1,8 +1,9 @@
 //! Backend-agnostic VM provider seam (ADR-0001). The command surface depends only on the
 //! [`Provider`] trait, so the VM backend (dockur today) can change without touching commands.
 
-use std::fmt;
-use std::path::Path;
+use std::{env, fmt, fs, path::Path, path::PathBuf};
+
+use serde::Deserialize;
 
 pub mod dockur;
 
@@ -101,15 +102,26 @@ pub enum ProviderError {
     #[error("backend command failed: {0}")]
     Backend(String),
 
-    /// The operation is not yet implemented. Scaffold milestone (the project task): the seam is designed;
-    /// provider automation lands in a later handoff.
-    #[error("not yet implemented: {0}")]
-    NotImplemented(&'static str),
+    /// Configuration could not be read or parsed.
+    #[error("configuration error: {0}")]
+    Config(String),
+
+    /// The artifact passed to `test` does not exist or is not a regular file.
+    #[error("artifact not found: {0}")]
+    ArtifactNotFound(PathBuf),
+
+    /// A runtime wait exceeded its configured timeout.
+    #[error("timed out: {0}")]
+    Timeout(String),
+
+    /// The guest-side test runner reported a failing exit code.
+    #[error("guest test failed: {0}")]
+    GuestFailed(String),
 }
 
 /// Resolved configuration a provider provisions from. [`Default`] yields the lean dockur
-/// defaults; a future `resolve()` will layer `WINVM_RS_*` env vars → a config file → these
-/// defaults (clap's `env` feature is already enabled for that wiring).
+/// defaults; [`VmConfig::resolve`] layers `WINVM_RS_*` env vars over `winvm-rs.toml` over those
+/// defaults.
 #[derive(Debug, Clone)]
 pub struct VmConfig {
     /// Windows edition (lean by default).
@@ -122,6 +134,24 @@ pub struct VmConfig {
     pub disk: String,
     /// Container / VM identity.
     pub name: String,
+    /// Host directory mounted into the dockur container as `/storage`.
+    pub storage_dir: PathBuf,
+    /// Host directory mounted into the dockur container as `/shared`.
+    pub shared_dir: PathBuf,
+    /// Host directory mounted into the dockur container as `/oem`.
+    pub oem_dir: PathBuf,
+    /// Host-side golden copy of `/storage`, used to reset before test runs.
+    pub golden_dir: PathBuf,
+    /// KVM device path.
+    pub kvm_path: PathBuf,
+    /// Host web viewer port mapped to container port 8006.
+    pub web_port: u16,
+    /// Host RDP port mapped to container port 3389.
+    pub rdp_port: u16,
+    /// Seconds to wait for the guest readiness probe.
+    pub readiness_timeout_secs: u64,
+    /// Seconds to wait for the guest-side test result.
+    pub test_timeout_secs: u64,
 }
 
 impl Default for VmConfig {
@@ -132,8 +162,158 @@ impl Default for VmConfig {
             cpus: 2,
             disk: "64G".to_owned(),
             name: "winvm-rs".to_owned(),
+            storage_dir: PathBuf::from(".winvm-rs/storage"),
+            shared_dir: PathBuf::from(".winvm-rs/shared"),
+            oem_dir: PathBuf::from(".winvm-rs/oem"),
+            golden_dir: PathBuf::from(".winvm-rs/golden"),
+            kvm_path: PathBuf::from("/dev/kvm"),
+            web_port: 8006,
+            rdp_port: 3389,
+            readiness_timeout_secs: 300,
+            test_timeout_secs: 3600,
         }
     }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct VmConfigFile {
+    version: Option<String>,
+    ram: Option<String>,
+    cpus: Option<u32>,
+    disk: Option<String>,
+    name: Option<String>,
+    storage_dir: Option<PathBuf>,
+    shared_dir: Option<PathBuf>,
+    oem_dir: Option<PathBuf>,
+    golden_dir: Option<PathBuf>,
+    kvm_path: Option<PathBuf>,
+    web_port: Option<u16>,
+    rdp_port: Option<u16>,
+    readiness_timeout_secs: Option<u64>,
+    test_timeout_secs: Option<u64>,
+}
+
+impl VmConfig {
+    pub fn resolve() -> Result<Self, ProviderError> {
+        let explicit_path = env::var_os("WINVM_RS_CONFIG").map(PathBuf::from);
+        let config_path = explicit_path
+            .clone()
+            .unwrap_or_else(|| PathBuf::from("winvm-rs.toml"));
+        let config = match fs::read_to_string(&config_path) {
+            Ok(config) => Some(config),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound && explicit_path.is_none() => {
+                None
+            }
+            Err(err) => {
+                return Err(ProviderError::Config(format!(
+                    "failed to read {}: {err}",
+                    config_path.display()
+                )));
+            }
+        };
+
+        Self::resolve_from_sources(config.as_deref(), env::vars())
+    }
+
+    fn resolve_from_sources(
+        config: Option<&str>,
+        env_vars: impl IntoIterator<Item = (String, String)>,
+    ) -> Result<Self, ProviderError> {
+        let mut cfg = Self::default();
+        if let Some(config) = config {
+            let file: VmConfigFile = toml::from_str(config)
+                .map_err(|err| ProviderError::Config(format!("invalid winvm-rs.toml: {err}")))?;
+            cfg.apply_file(file)?;
+        }
+        cfg.apply_env(env_vars)?;
+        Ok(cfg)
+    }
+
+    fn apply_file(&mut self, file: VmConfigFile) -> Result<(), ProviderError> {
+        if let Some(version) = file.version {
+            self.version = WinVersion::parse(&version)?;
+        }
+        if let Some(ram) = file.ram {
+            self.ram = ram;
+        }
+        if let Some(cpus) = file.cpus {
+            self.cpus = cpus;
+        }
+        if let Some(disk) = file.disk {
+            self.disk = disk;
+        }
+        if let Some(name) = file.name {
+            self.name = name;
+        }
+        if let Some(storage_dir) = file.storage_dir {
+            self.storage_dir = storage_dir;
+        }
+        if let Some(shared_dir) = file.shared_dir {
+            self.shared_dir = shared_dir;
+        }
+        if let Some(oem_dir) = file.oem_dir {
+            self.oem_dir = oem_dir;
+        }
+        if let Some(golden_dir) = file.golden_dir {
+            self.golden_dir = golden_dir;
+        }
+        if let Some(kvm_path) = file.kvm_path {
+            self.kvm_path = kvm_path;
+        }
+        if let Some(web_port) = file.web_port {
+            self.web_port = web_port;
+        }
+        if let Some(rdp_port) = file.rdp_port {
+            self.rdp_port = rdp_port;
+        }
+        if let Some(readiness_timeout_secs) = file.readiness_timeout_secs {
+            self.readiness_timeout_secs = readiness_timeout_secs;
+        }
+        if let Some(test_timeout_secs) = file.test_timeout_secs {
+            self.test_timeout_secs = test_timeout_secs;
+        }
+        Ok(())
+    }
+
+    fn apply_env(
+        &mut self,
+        env_vars: impl IntoIterator<Item = (String, String)>,
+    ) -> Result<(), ProviderError> {
+        for (key, value) in env_vars {
+            match key.as_str() {
+                "WINVM_RS_VERSION" => self.version = WinVersion::parse(&value)?,
+                "WINVM_RS_RAM" => self.ram = value,
+                "WINVM_RS_CPUS" => self.cpus = parse_env(&key, &value)?,
+                "WINVM_RS_DISK" => self.disk = value,
+                "WINVM_RS_NAME" => self.name = value,
+                "WINVM_RS_STORAGE_DIR" => self.storage_dir = PathBuf::from(value),
+                "WINVM_RS_SHARED_DIR" => self.shared_dir = PathBuf::from(value),
+                "WINVM_RS_OEM_DIR" => self.oem_dir = PathBuf::from(value),
+                "WINVM_RS_GOLDEN_DIR" => self.golden_dir = PathBuf::from(value),
+                "WINVM_RS_KVM_PATH" => self.kvm_path = PathBuf::from(value),
+                "WINVM_RS_WEB_PORT" => self.web_port = parse_env(&key, &value)?,
+                "WINVM_RS_RDP_PORT" => self.rdp_port = parse_env(&key, &value)?,
+                "WINVM_RS_READINESS_TIMEOUT_SECS" => {
+                    self.readiness_timeout_secs = parse_env(&key, &value)?;
+                }
+                "WINVM_RS_TEST_TIMEOUT_SECS" => {
+                    self.test_timeout_secs = parse_env(&key, &value)?;
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+}
+
+fn parse_env<T>(name: &str, value: &str) -> Result<T, ProviderError>
+where
+    T: std::str::FromStr,
+{
+    value
+        .parse::<T>()
+        .map_err(|_| ProviderError::Config(format!("{name} must be a valid number, got `{value}`")))
 }
 
 /// Windows 11 edition, mapped to dockur's `VERSION`. Modeled as an enum (not a raw string) so the
@@ -152,6 +332,16 @@ pub enum WinVersion {
 }
 
 impl WinVersion {
+    fn parse(value: &str) -> Result<Self, ProviderError> {
+        match value {
+            "11l" | "ltsc" | "Ltsc" | "LTSC" => Ok(Self::Ltsc),
+            "11" | "pro" | "Pro" | "PRO" => Ok(Self::Pro),
+            "11e" | "enterprise" | "Enterprise" | "ENTERPRISE" => Ok(Self::Enterprise),
+            "" => Err(ProviderError::Config("version cannot be empty".to_owned())),
+            custom => Ok(Self::Custom(custom.to_owned())),
+        }
+    }
+
     /// Returns the `VERSION` value dockur/windows expects.
     #[must_use]
     pub fn as_dockur(&self) -> &str {
@@ -189,5 +379,57 @@ mod tests {
     fn status_displays_human_labels() {
         assert_eq!(VmStatus::NotCreated.to_string(), "not created");
         assert_eq!(VmStatus::Running.to_string(), "running");
+    }
+
+    #[test]
+    fn config_resolves_file_then_env_overrides() {
+        let cfg = VmConfig::resolve_from_sources(
+            Some(
+                r#"
+                version = "11"
+                ram = "8G"
+                cpus = 4
+                disk = "96G"
+                name = "file-name"
+                storage_dir = "state/storage"
+                shared_dir = "state/shared"
+                oem_dir = "state/oem"
+                golden_dir = "state/golden"
+                web_port = 18006
+                rdp_port = 13389
+                readiness_timeout_secs = 30
+                test_timeout_secs = 90
+                "#,
+            ),
+            [
+                ("WINVM_RS_RAM".to_owned(), "12G".to_owned()),
+                ("WINVM_RS_CPUS".to_owned(), "6".to_owned()),
+                ("WINVM_RS_NAME".to_owned(), "env-name".to_owned()),
+            ],
+        )
+        .unwrap();
+
+        assert_eq!(cfg.version, WinVersion::Pro);
+        assert_eq!(cfg.ram, "12G");
+        assert_eq!(cfg.cpus, 6);
+        assert_eq!(cfg.disk, "96G");
+        assert_eq!(cfg.name, "env-name");
+        assert_eq!(cfg.storage_dir, Path::new("state/storage"));
+        assert_eq!(cfg.shared_dir, Path::new("state/shared"));
+        assert_eq!(cfg.oem_dir, Path::new("state/oem"));
+        assert_eq!(cfg.golden_dir, Path::new("state/golden"));
+        assert_eq!(cfg.web_port, 18006);
+        assert_eq!(cfg.rdp_port, 13389);
+        assert_eq!(cfg.readiness_timeout_secs, 30);
+        assert_eq!(cfg.test_timeout_secs, 90);
+    }
+
+    #[test]
+    fn invalid_numeric_env_is_rejected() {
+        let err =
+            VmConfig::resolve_from_sources(None, [("WINVM_RS_CPUS".to_owned(), "many".to_owned())])
+                .unwrap_err();
+
+        assert!(err.to_string().contains("WINVM_RS_CPUS"));
     }
 }

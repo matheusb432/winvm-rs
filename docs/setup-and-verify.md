@@ -15,7 +15,19 @@
 ## Verify
 - `winvm-rs --version` → `winvm-rs 0.1.0`, exit 0.
 - `winvm-rs bogus` → unknown-command message, exit 2.
+- `WINVM_RS_KVM_PATH=/definitely/not/dev/kvm winvm-rs create` → clear KVM error, exit 1.
+- `PATH= winvm-rs status` → clear Docker-not-found error, exit 1.
 - `just test` → cargo tests + install ShellSpec suite green.
+
+## Runtime VM Use
+- Host requirements: Docker on `PATH`, a working Docker daemon, and `/dev/kvm`.
+- `winvm-rs create` runs `dockurr/windows` with `VERSION`, `RAM_SIZE`, `CPU_CORES`, and
+  `DISK_SIZE` mapped from `VmConfig`.
+- Config precedence: `WINVM_RS_*` environment variables → `winvm-rs.toml` → lean defaults.
+- State defaults to `.winvm-rs/`: `/storage`, `/shared`, `/oem`, and the golden storage copy.
+- `winvm-rs test <artifact>` requires an existing VM. It stops the container, seeds or restores the
+  golden storage copy, starts the VM, waits for RDP readiness, stages the artifact under `/shared`,
+  and waits for the guest runner to write `exit-code.txt`.
 
 ## Optional tooling
 - `taplo` for TOML formatting (`cargo install taplo-cli --locked`). `just fmt` no-ops if absent.

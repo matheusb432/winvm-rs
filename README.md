@@ -2,18 +2,23 @@
 
 Spin up a lean Windows 11 VM from Linux to test release builds of desktop apps.
 
-## Status: command surface + provider seam (no automation yet)
+## Status: dockur provider automation
 
 Backend selected — **dockur/windows** (Docker + KVM), Win11 LTSC by default (ADR-0001). The clap
 surface exposes the VM lifecycle — `create` / `up` / `down` / `status` / `test` — over a
-backend-agnostic `Provider` seam; the dockur adapter is a skeleton (each command reports "not yet
-implemented", exit 1). Provider automation (docker lifecycle, golden-disk reset, run-the-build) is
-the next handoff. Running the VM, once implemented, will need Docker + `/dev/kvm` on the host.
+backend-agnostic `Provider` seam. The dockur adapter drives the Docker CLI, mounts `/storage`,
+`/shared`, and `/oem`, maps `docker inspect` plus an RDP readiness probe to `VmStatus`, and stages
+`test <artifact>` through the dockur shared folder with a guest-side runner installed from
+`/oem/install.bat`.
+
+Runtime use needs Docker + `/dev/kvm` on the host. The first `create` is still the slow Windows
+install; later `test` runs reset `/storage` from a host-side golden copy before starting the VM.
 
 ## Requirements
 
-`just`, the Rust toolchain (`cargo`), and ShellSpec (for the install suite). Linux-first; the
-binary lands in `~/.local/bin`. No PowerShell.
+`just`, the Rust toolchain (`cargo`), and ShellSpec (for the install suite). Runtime VM commands
+also need Docker and KVM (`/dev/kvm`). Linux-first; the binary lands in `~/.local/bin`. No
+PowerShell.
 
 ShellSpec install (user-local):
 
@@ -34,11 +39,56 @@ just test         # cargo test + install ShellSpec suite
 On Ubuntu, `./install-winvm-rs.sh` additionally ensures `~/.local/bin` is on your `PATH`.
 Override the install directory with `WINVM_RS_BINDIR`.
 
+## Configuration
+
+`VmConfig::resolve()` layers `WINVM_RS_*` environment variables over `winvm-rs.toml` over lean
+defaults. Defaults are Win11 LTSC (`VERSION=11l`), 4 GiB RAM, 2 CPUs, 64 GiB disk, and state under
+`.winvm-rs/`.
+
+Example `winvm-rs.toml`:
+
+```toml
+version = "11l"
+ram = "4G"
+cpus = 2
+disk = "64G"
+name = "winvm-rs"
+storage_dir = ".winvm-rs/storage"
+shared_dir = ".winvm-rs/shared"
+oem_dir = ".winvm-rs/oem"
+golden_dir = ".winvm-rs/golden"
+web_port = 8006
+rdp_port = 3389
+readiness_timeout_secs = 300
+test_timeout_secs = 3600
+```
+
+Supported overrides include `WINVM_RS_CONFIG`, `WINVM_RS_VERSION`, `WINVM_RS_RAM`,
+`WINVM_RS_CPUS`, `WINVM_RS_DISK`, `WINVM_RS_NAME`, `WINVM_RS_STORAGE_DIR`,
+`WINVM_RS_SHARED_DIR`, `WINVM_RS_OEM_DIR`, `WINVM_RS_GOLDEN_DIR`, `WINVM_RS_KVM_PATH`,
+`WINVM_RS_WEB_PORT`, `WINVM_RS_RDP_PORT`, `WINVM_RS_READINESS_TIMEOUT_SECS`, and
+`WINVM_RS_TEST_TIMEOUT_SECS`.
+
+## VM lifecycle
+
+```sh
+winvm-rs create              # docker run dockurr/windows and perform first Windows install
+winvm-rs up                  # docker start
+winvm-rs status              # not created | provisioning | stopped | running | unknown
+winvm-rs test build/app.exe  # reset storage from golden, stage artifact, run in guest
+winvm-rs down                # docker stop
+```
+
+`create` writes the guest runner into `/oem`. After the first successful Windows install, keep the
+VM stopped and run `winvm-rs test <artifact>` once to seed `.winvm-rs/golden` from `/storage`; later
+test runs copy that golden storage back before booting.
+
 ## Layout
 
 - `src/` - `lib.rs` (`Cli`/`Command` clap structs + `run()` dispatch), `provider.rs` (the
-  backend-agnostic `Provider` seam: trait + `VmStatus` / `ProviderError` / `VmConfig` / `WinVersion`),
-  `provider/dockur.rs` (the dockur adapter skeleton), `main.rs` (thin entrypoint). `tests/cli.rs` (assert_cmd behavior tests).
+  backend-agnostic `Provider` seam: trait + `VmStatus` / `ProviderError` / `VmConfig` /
+  `WinVersion`), `provider/dockur.rs` (the Docker CLI dockur adapter), `main.rs` (thin entrypoint).
+  `tests/cli.rs` (assert_cmd behavior tests).
 - `docs/adr/` - architecture decision records (ADR-0001: VM backend = dockur/windows).
 - `scripts/install.sh` - idempotent install/uninstall library (unit-tested by `spec/install_spec.sh`). `install-winvm-rs.sh` (Ubuntu PATH bootstrap).
 - `spec/` - ShellSpec suite (`.shellspec`, `spec_helper.sh`). `taplo.toml`, `.agents/skills/` (repo-local skills only — global Rust skills are referenced in AGENTS.md, not vendored), `docs/`.

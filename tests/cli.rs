@@ -5,7 +5,27 @@ use assert_cmd::Command;
 use predicates::str::contains;
 
 fn winvm() -> Command {
-    Command::cargo_bin("winvm-rs").unwrap()
+    let mut cmd = Command::cargo_bin("winvm-rs").unwrap();
+    for key in [
+        "WINVM_RS_CONFIG",
+        "WINVM_RS_VERSION",
+        "WINVM_RS_RAM",
+        "WINVM_RS_CPUS",
+        "WINVM_RS_DISK",
+        "WINVM_RS_NAME",
+        "WINVM_RS_STORAGE_DIR",
+        "WINVM_RS_SHARED_DIR",
+        "WINVM_RS_OEM_DIR",
+        "WINVM_RS_GOLDEN_DIR",
+        "WINVM_RS_KVM_PATH",
+        "WINVM_RS_WEB_PORT",
+        "WINVM_RS_RDP_PORT",
+        "WINVM_RS_READINESS_TIMEOUT_SECS",
+        "WINVM_RS_TEST_TIMEOUT_SECS",
+    ] {
+        cmd.env_remove(key);
+    }
+    cmd
 }
 
 #[test]
@@ -38,24 +58,25 @@ fn unknown_command_is_a_usage_error() {
 }
 
 #[test]
-fn create_dispatches_to_provider_but_is_unimplemented() {
-    // The surface + seam are wired; provider automation is the next handoff.
+fn create_fails_clearly_when_kvm_is_unavailable() {
     winvm()
         .arg("create")
+        .env("WINVM_RS_KVM_PATH", "/definitely/not/dev/kvm")
         .assert()
         .failure()
         .code(1)
-        .stderr(contains("not yet implemented: create"));
+        .stderr(contains("KVM acceleration unavailable"));
 }
 
 #[test]
-fn status_dispatches_to_provider_but_is_unimplemented() {
+fn status_fails_clearly_when_docker_is_unavailable() {
     winvm()
         .arg("status")
+        .env("PATH", "")
         .assert()
         .failure()
         .code(1)
-        .stderr(contains("not yet implemented: status"));
+        .stderr(contains("backend tool not found on PATH: docker"));
 }
 
 #[test]
@@ -65,11 +86,11 @@ fn test_requires_an_artifact_path() {
 }
 
 #[test]
-fn test_with_artifact_dispatches_but_is_unimplemented() {
+fn test_with_missing_artifact_fails_before_backend_work() {
     winvm()
         .args(["test", "build/app.exe"])
         .assert()
         .failure()
         .code(1)
-        .stderr(contains("not yet implemented: test"));
+        .stderr(contains("artifact not found"));
 }

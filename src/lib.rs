@@ -47,7 +47,11 @@ pub enum Command {
 pub fn run(cli: Cli) -> anyhow::Result<i32> {
     // ? one backend today -> construct it concretely (ADR-0001); runtime selection would move
     // ? this to a `Box<dyn Provider>` or a provider enum.
-    let provider = Dockur::new(VmConfig::default());
+    let provider = Dockur::new(VmConfig::resolve()?);
+    run_with_provider(cli, &provider)
+}
+
+fn run_with_provider(cli: Cli, provider: &impl Provider) -> anyhow::Result<i32> {
     match cli.command {
         Command::Create => provider.create()?,
         Command::Up => provider.up()?,
@@ -61,6 +65,40 @@ pub fn run(cli: Cli) -> anyhow::Result<i32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::provider::{ProviderError, VmStatus};
+    use std::{cell::RefCell, path::Path};
+
+    #[derive(Default)]
+    struct RecordingProvider {
+        calls: RefCell<Vec<&'static str>>,
+    }
+
+    impl Provider for RecordingProvider {
+        fn create(&self) -> Result<(), ProviderError> {
+            self.calls.borrow_mut().push("create");
+            Ok(())
+        }
+
+        fn up(&self) -> Result<(), ProviderError> {
+            self.calls.borrow_mut().push("up");
+            Ok(())
+        }
+
+        fn down(&self) -> Result<(), ProviderError> {
+            self.calls.borrow_mut().push("down");
+            Ok(())
+        }
+
+        fn status(&self) -> Result<VmStatus, ProviderError> {
+            self.calls.borrow_mut().push("status");
+            Ok(VmStatus::Stopped)
+        }
+
+        fn test(&self, _artifact: &Path) -> Result<(), ProviderError> {
+            self.calls.borrow_mut().push("test");
+            Ok(())
+        }
+    }
 
     #[test]
     fn lifecycle_commands_parse() {
@@ -98,9 +136,11 @@ mod tests {
     }
 
     #[test]
-    fn create_dispatches_to_the_unimplemented_provider() {
+    fn create_dispatches_to_the_provider_without_touching_the_backend() {
         let cli = Cli::try_parse_from(["winvm-rs", "create"]).unwrap();
-        // The stub provider returns NotImplemented; run() surfaces it as an error (exit 1).
-        assert!(run(cli).is_err());
+        let provider = RecordingProvider::default();
+
+        assert_eq!(run_with_provider(cli, &provider).unwrap(), 0);
+        assert_eq!(*provider.calls.borrow(), ["create"]);
     }
 }
