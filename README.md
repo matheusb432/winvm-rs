@@ -16,24 +16,26 @@ install; later `test` runs reset `/storage` from a host-side golden copy before 
 
 ## Requirements
 
-`just`, the Rust toolchain (`cargo`), and ShellSpec (for the install suite). Runtime VM commands
-also need Docker and KVM (`/dev/kvm`). Linux-first; the binary lands in `~/.local/bin`. No
-PowerShell.
+`just`, the Rust toolchain (`cargo`), ShellSpec (for the install/script suite), and taplo (for
+TOML formatting). Runtime VM commands also need Docker and KVM (`/dev/kvm`). Linux-first; the
+binary lands in `~/.local/bin`. No PowerShell.
 
-ShellSpec install (user-local):
+Repo setup (user-local tools + generated skill bridge):
 
 ```sh
-git clone --depth 1 https://github.com/shellspec/shellspec ~/.local/lib/shellspec
-ln -sfn ~/.local/lib/shellspec/shellspec ~/.local/bin/shellspec
+just setup-all      # taplo + ShellSpec + .claude/skills symlink
+just setup taplo    # taplo only
 ```
 
 ## Build & Install
 
 ```sh
 just build        # cargo build --release -> target/release/winvm-rs[.exe]
+just run --help    # build if missing, then run target/release/winvm-rs[.exe]
 just install      # idempotent: build + place on PATH (Linux; Windows via Git Bash)
 just uninstall    # remove the binary (--remove-config also deletes config; confirms)
-just test         # cargo test + install ShellSpec suite
+just test         # cargo test + ShellSpec suites
+just fmt-check     # taplo fmt --check + cargo fmt --check
 ```
 
 On Ubuntu, `./install-winvm-rs.sh` additionally ensures `~/.local/bin` is on your `PATH`.
@@ -90,5 +92,10 @@ test runs copy that golden storage back before booting.
   `WinVersion`), `provider/dockur.rs` (the Docker CLI dockur adapter), `main.rs` (thin entrypoint).
   `tests/cli.rs` (assert_cmd behavior tests).
 - `docs/adr/` - architecture decision records (ADR-0001: VM backend = dockur/windows).
-- `scripts/install.sh` - idempotent install/uninstall library (unit-tested by `spec/install_spec.sh`). `install-winvm-rs.sh` (Ubuntu PATH bootstrap).
-- `spec/` - ShellSpec suite (`.shellspec`, `spec_helper.sh`). `taplo.toml`, `.agents/skills/` (repo-local skills only — global Rust skills are referenced in AGENTS.md, not vendored), `docs/`.
+- `justfile`, `just/` - modular just recipes. Root recipes are daily-driver forwarders; `just winvm
+  ...` owns CLI lifecycle/build/test/format/run/install, and `just setup ...` owns developer setup.
+- `scripts/` - bash/POSIX repo automation (`format.sh`, `test.sh`, `run.sh`, `setup.sh`,
+  `install.sh`) with shared helpers in `common.sh`. `install-winvm-rs.sh` (Ubuntu PATH bootstrap).
+- `spec/` - ShellSpec suite (`.shellspec`, `spec_helper.sh`, install + workflow script specs).
+  `taplo.toml`, `.agents/skills/` (repo-local skills only — global Rust skills are referenced in
+  AGENTS.md, not vendored), `docs/`.

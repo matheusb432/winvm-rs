@@ -1,67 +1,52 @@
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 set windows-shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
-_binname := if os() == "windows" { "winvm-rs.exe" } else { "winvm-rs" }
-_bin := justfile_directory() / "target" / "release" / _binname
-_install := justfile_directory() / "scripts" / "install.sh"
+mod setup 'just/setup.justfile'
+mod winvm 'just/winvm.justfile'
 
 _default:
     @just --list --unsorted
 
 # Print the winvm-rs command reference.
-help: _preflight
-    @"{{_bin}}" --help
-
-# ============ build / install ============
+help:
+    just winvm help
 
 # Build the release binary at target/release/winvm-rs[.exe].
-[group('build')]
 build:
-    cargo build --release
+    just winvm build
 
-# Build only if the binary is missing (preflight for run recipes).
-_preflight:
-    test -x "{{_bin}}" || cargo build --release
+# Format Rust and TOML.
+fmt:
+    just winvm fmt
+
+# Check Rust and TOML formatting without writing.
+fmt-check:
+    just winvm fmt-check
+
+# Run cargo tests + the install/script ShellSpec suite.
+test *args:
+    just winvm test {{args}}
+
+# Run the release binary, building it first when missing.
+run *args:
+    just winvm run {{args}}
 
 # Install or refresh the binary on PATH (Linux; Windows via Git Bash).
-[group('build')]
 install:
-    bash "{{_install}}" install
+    just winvm install
 
-# Remove the installed binary. Add --remove-config to also delete winvm-rs.toml/secrets (confirms).
-[group('build')]
+# Remove the installed binary. Add --remove-config to also delete winvm-rs.toml/secrets.
 uninstall *args:
-    bash "{{_install}}" uninstall {{args}}
+    just winvm uninstall {{args}}
 
 # Rebuild and refresh the installed binary in place.
-[group('build')]
 update:
-    bash "{{_install}}" install
+    just winvm update
 
-# ============ quality ============
+# Install repo developer tools and refresh generated local setup.
+setup-all:
+    just setup all
 
-# cargo tests + the install ShellSpec suite.
-[group('quality')]
-test: _preflight _require-shellspec
-    cargo test
-    shellspec
-
-# Fail loud with a fix hint when ShellSpec is not on PATH.
-_require-shellspec:
-    command -v shellspec >/dev/null 2>&1 || { echo "shellspec not found — install per AGENTS.md" >&2; exit 1; }
-
-# Format all TOML with taplo (no-op if taplo is absent).
-[group('quality')]
-fmt:
-    if command -v taplo >/dev/null 2>&1; then taplo fmt; else echo "taplo not installed; skipping"; fi
-
-# Check TOML formatting without writing.
-[group('quality')]
-fmt-check:
-    if command -v taplo >/dev/null 2>&1; then taplo fmt --check; else echo "taplo not installed; skipping"; fi
-
-# One-time repo setup: link .claude/skills -> .agents/skills so Claude Code sees cross-agent skills.
+# Recreate .claude/skills -> .agents/skills so Claude Code sees cross-agent skills.
 bootstrap:
-    mkdir -p .claude
-    ln -sfn ../.agents/skills .claude/skills
-    @echo "linked .claude/skills -> .agents/skills"
+    just setup bootstrap

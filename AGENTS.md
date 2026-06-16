@@ -29,11 +29,16 @@ host-side golden storage reset, and `/shared` artifact staging.
 
 ## Maintenance
 
+- Setup: `just setup-all` installs/refreshes taplo + ShellSpec and recreates the Claude skill
+  bridge. Narrow setup targets: `just setup taplo`, `just setup shellspec`, `just setup bootstrap`.
 - Build: `just build` (release binary `target/release/winvm-rs[.exe]`).
-- Test: `just test` = `cargo test` + the install ShellSpec suite (`spec/`). Run before committing.
-  ShellSpec must be on PATH — install: `git clone --depth 1 https://github.com/shellspec/shellspec ~/.local/lib/shellspec && ln -sfn ~/.local/lib/shellspec/shellspec ~/.local/bin/shellspec`.
+- Run: `just run --help` builds if missing, then runs `target/release/winvm-rs[.exe]`.
+- Test: `just test` = `cargo test` + the ShellSpec suites (`spec/`). Run before committing.
 - Format TOML: `just fmt` / `just fmt-check` (taplo).
 - Install the global shim: `just install`; refresh after a rebuild: `just update`; remove: `just uninstall`.
+- just recipes are modular: root recipes are daily-driver forwarders; `just winvm ...` owns CLI
+  build/test/format/run/install; `just setup ...` owns developer setup. Script orchestration lives
+  under `scripts/`, not inline in recipes.
 - Cross-platform: Ubuntu 24.04 (primary) + Windows 11 via Git Bash / MSYS2. **No PowerShell** — toolchain is bash + ShellSpec + cargo.
 
 ## Repo Skills

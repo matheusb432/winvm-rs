@@ -5,6 +5,12 @@
 - Toolchain: stable (see `rust-toolchain.toml`). HTTP client is `ureq` (rustls-backed) — no
   system OpenSSL needed on Ubuntu.
 
+## Setup
+- `just setup-all` installs repo developer tools (taplo + ShellSpec) and refreshes
+  `.claude/skills -> .agents/skills`.
+- `just setup taplo` installs taplo only (`cargo install taplo-cli --locked`).
+- `just setup shellspec` installs ShellSpec only.
+
 ## Install
 - Ubuntu 24.04 (primary): `./install-winvm-rs.sh`, or `just install`.
 - Windows 11 (via Git Bash / MSYS2): `just install`.
@@ -18,6 +24,7 @@
 - `WINVM_RS_KVM_PATH=/definitely/not/dev/kvm winvm-rs create` → clear KVM error, exit 1.
 - `PATH= winvm-rs status` → clear Docker-not-found error, exit 1.
 - `just test` → cargo tests + install ShellSpec suite green.
+- `just fmt-check` → taplo TOML check + `cargo fmt --check`.
 
 ## Runtime VM Use
 - Host requirements: Docker on `PATH`, a working Docker daemon, and `/dev/kvm`.
@@ -29,5 +36,9 @@
   golden storage copy, starts the VM, waits for RDP readiness, stages the artifact under `/shared`,
   and waits for the guest runner to write `exit-code.txt`.
 
-## Optional tooling
-- `taplo` for TOML formatting (`cargo install taplo-cli --locked`). `just fmt` no-ops if absent.
+## Tooling Layout
+- Root `justfile` is a daily-driver forwarder. Domain recipes live under `just/`.
+- `just winvm ...` owns CLI build/test/format/run/install recipes.
+- `just setup ...` owns repo developer setup recipes.
+- `scripts/format.sh`, `scripts/test.sh`, `scripts/run.sh`, and `scripts/setup.sh` carry the shell
+  orchestration and are covered by `spec/scripts_spec.sh`.

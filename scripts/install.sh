@@ -6,18 +6,11 @@
 # Library functions are sourced by spec/install_spec.sh — keep them side-effect-free on
 # load (no top-level `set`/work); main() runs only on direct execution.
 
+_script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# shellcheck source=scripts/common.sh
+. "$_script_dir/common.sh"
+
 # --- library (unit-tested by spec/install_spec.sh) -------------------------
-
-# Executable suffix for the host: `.exe` under Git Bash/MSYS2/Cygwin, empty elsewhere.
-cli_exe_suffix() {
-  case "$(uname -s)" in
-    MINGW* | MSYS* | CYGWIN*) printf '.exe' ;;
-    *) printf '' ;;
-  esac
-}
-
-cli_bin_name() { printf 'winvm-rs%s' "$(cli_exe_suffix)"; }
-cli_bindir() { printf '%s' "${WINVM_RS_BINDIR:-$HOME/.local/bin}"; }
 
 # SHA-256 of a file, portable across coreutils (sha256sum) and BSD/macOS (shasum).
 _sha256() {
@@ -105,7 +98,7 @@ main() {
     esac
   done
 
-  repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+  repo=$(repo_root)
   bindir=$(cli_bindir)
   src="$repo/target/release/$(cli_bin_name)"
 
