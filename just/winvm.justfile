@@ -2,6 +2,10 @@ set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 set windows-shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 set working-directory := '..'
 
+# Spin up the Windows VM (create or start) and open the web viewer to use it.
+vm:
+    bash scripts/run.sh open
+
 # Print the winvm-rs command reference.
 help:
     bash scripts/run.sh --help

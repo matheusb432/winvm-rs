@@ -449,6 +449,10 @@ impl Provider for Dockur {
         self.stage_artifact(artifact)?;
         self.wait_for_test_result()
     }
+
+    fn viewer_url(&self) -> Option<String> {
+        Some(format!("http://localhost:{}", self.config.web_port))
+    }
 }
 
 fn is_missing_container(output: &CommandOutput) -> bool {

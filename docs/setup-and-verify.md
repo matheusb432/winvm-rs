@@ -35,6 +35,9 @@
 - `winvm-rs test <artifact>` requires an existing VM. It stops the container, seeds or restores the
   golden storage copy, starts the VM, waits for RDP readiness, stages the artifact under `/shared`,
   and waits for the guest runner to write `exit-code.txt`.
+- `winvm-rs open` (or `just vm`) is the one-command end-user bring-up: it creates or starts the VM
+  as needed (leaving a running one alone) and opens dockur's web viewer
+  (`http://localhost:<web_port>`) in the host browser via `xdg-open` (Linux) / `start` (Git Bash).
 
 ## Tooling Layout
 - Root `justfile` is a daily-driver forwarder. Domain recipes live under `just/`.

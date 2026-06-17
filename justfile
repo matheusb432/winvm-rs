@@ -7,6 +7,10 @@ mod winvm 'just/winvm.justfile'
 _default:
     @just --list --unsorted
 
+# Spin up the Windows VM and open it in the browser to use like an end-user.
+vm:
+    just winvm vm
+
 # Print the winvm-rs command reference.
 help:
     just winvm help

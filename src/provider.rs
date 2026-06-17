@@ -47,6 +47,10 @@ pub trait Provider {
     ///
     /// [`ProviderError::NotCreated`] if no VM exists, or a backend failure.
     fn test(&self, artifact: &Path) -> Result<(), ProviderError>;
+
+    /// The URL a human opens to use the running VM (dockur's web viewer), or `None` for a backend
+    /// with no such viewer.
+    fn viewer_url(&self) -> Option<String>;
 }
 
 /// Backend-agnostic VM lifecycle state. A provider maps its native state (for dockur, `docker

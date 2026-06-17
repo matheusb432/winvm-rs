@@ -2,7 +2,7 @@
 
 `winvm-rs` is a standalone Rust CLI: a thin wrapper that spins up a lean Windows 11 VM from
 Linux for testing release builds of desktop apps (e.g. wne). The VM backend is **dockur/windows**
-(Docker + KVM, Win11 LTSC; ADR-0001); `src/` exposes the VM lifecycle (`create`/`up`/`down`/`status`/`test`)
+(Docker + KVM, Win11 LTSC; ADR-0001); `src/` exposes the VM lifecycle (`create`/`up`/`down`/`status`/`test`/`open`)
 over a backend-agnostic `Provider` seam; the dockur adapter drives Docker CLI lifecycle,
 host-side golden storage reset, and `/shared` artifact staging.
 

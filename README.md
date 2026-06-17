@@ -5,7 +5,7 @@ Spin up a lean Windows 11 VM from Linux to test release builds of desktop apps.
 ## Status: dockur provider automation
 
 Backend selected — **dockur/windows** (Docker + KVM), Win11 LTSC by default (ADR-0001). The clap
-surface exposes the VM lifecycle — `create` / `up` / `down` / `status` / `test` — over a
+surface exposes the VM lifecycle — `create` / `up` / `down` / `status` / `test` / `open` — over a
 backend-agnostic `Provider` seam. The dockur adapter drives the Docker CLI, mounts `/storage`,
 `/shared`, and `/oem`, maps `docker inspect` plus an RDP readiness probe to `VmStatus`, and stages
 `test <artifact>` through the dockur shared folder with a guest-side runner installed from
@@ -79,7 +79,12 @@ winvm-rs up                  # docker start
 winvm-rs status              # not created | provisioning | stopped | running | unknown
 winvm-rs test build/app.exe  # reset storage from golden, stage artifact, run in guest
 winvm-rs down                # docker stop
+winvm-rs open                # create-or-start the VM, then open the web viewer to use it
 ```
+
+`open` is the one-command, end-user bring-up: it brings the VM up (creating or starting as needed,
+leaving a running one alone) and opens dockur's web viewer (`http://localhost:<web_port>`) in the
+host browser. `just vm` is the daily-driver shortcut for it.
 
 `create` writes the guest runner into `/oem`. After the first successful Windows install, keep the
 VM stopped and run `winvm-rs test <artifact>` once to seed `.winvm-rs/golden` from `/storage`; later

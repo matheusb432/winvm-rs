@@ -5,10 +5,12 @@
 //! code are the machine signal.
 
 use std::path::PathBuf;
+use std::process::Command as ProcessCommand;
 
+use anyhow::Context;
 use clap::{Parser, Subcommand};
 
-use crate::provider::{Provider, VmConfig, dockur::Dockur};
+use crate::provider::{Provider, VmConfig, VmStatus, dockur::Dockur};
 
 pub mod provider;
 
@@ -36,6 +38,70 @@ pub enum Command {
         /// Path to the build artifact (e.g. the `.exe`) to run inside the VM.
         artifact: PathBuf,
     },
+    /// Bring the VM up (create or start as needed) and open its viewer to use it.
+    Open,
+}
+
+/// Launches a URL in the host's default browser. A seam (like the docker runner) so the bring-up
+/// orchestration is unit-testable without spawning a real browser.
+trait Browser {
+    /// Opens `url` in the host browser.
+    ///
+    /// # Errors
+    ///
+    /// Propagates a failure to spawn the platform launcher or a non-zero exit from it.
+    fn open(&self, url: &str) -> anyhow::Result<()>;
+}
+
+struct SystemBrowser;
+
+impl Browser for SystemBrowser {
+    fn open(&self, url: &str) -> anyhow::Result<()> {
+        let status = browser_command(url)
+            .status()
+            .with_context(|| format!("failed to launch a browser for {url}"))?;
+        if status.success() {
+            Ok(())
+        } else {
+            anyhow::bail!("browser launcher exited with status {status}")
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn browser_command(url: &str) -> ProcessCommand {
+    let mut cmd = ProcessCommand::new("cmd");
+    cmd.args(["/C", "start", "", url]);
+    cmd
+}
+
+#[cfg(target_os = "macos")]
+fn browser_command(url: &str) -> ProcessCommand {
+    let mut cmd = ProcessCommand::new("open");
+    cmd.arg(url);
+    cmd
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn browser_command(url: &str) -> ProcessCommand {
+    let mut cmd = ProcessCommand::new("xdg-open");
+    cmd.arg(url);
+    cmd
+}
+
+/// Idempotent end-user bring-up: provision a fresh VM, start a stopped one, leave a live one
+/// alone, then open the viewer so the VM is usable like an end-user would.
+fn open_vm(provider: &impl Provider, browser: &impl Browser) -> anyhow::Result<()> {
+    match provider.status()? {
+        VmStatus::NotCreated => provider.create()?,
+        VmStatus::Stopped => provider.up()?,
+        VmStatus::Provisioning | VmStatus::Running | VmStatus::Unknown => {}
+    }
+    if let Some(url) = provider.viewer_url() {
+        eprintln!("opening the Windows VM viewer at {url}");
+        browser.open(&url)?;
+    }
+    Ok(())
 }
 
 /// Dispatches the parsed CLI to the selected provider and returns the process exit code.
@@ -58,6 +124,7 @@ fn run_with_provider(cli: Cli, provider: &impl Provider) -> anyhow::Result<i32> 
         Command::Down => provider.down()?,
         Command::Status => println!("{}", provider.status()?),
         Command::Test { artifact } => provider.test(&artifact)?,
+        Command::Open => open_vm(provider, &SystemBrowser)?,
     }
     Ok(0)
 }
@@ -66,11 +133,16 @@ fn run_with_provider(cli: Cli, provider: &impl Provider) -> anyhow::Result<i32> 
 mod tests {
     use super::*;
     use crate::provider::{ProviderError, VmStatus};
-    use std::{cell::RefCell, path::Path};
+    use std::{
+        cell::{Cell, RefCell},
+        path::Path,
+    };
 
     #[derive(Default)]
     struct RecordingProvider {
         calls: RefCell<Vec<&'static str>>,
+        // None -> Stopped; set to script what `status` reports.
+        next_status: Cell<Option<VmStatus>>,
     }
 
     impl Provider for RecordingProvider {
@@ -91,11 +163,27 @@ mod tests {
 
         fn status(&self) -> Result<VmStatus, ProviderError> {
             self.calls.borrow_mut().push("status");
-            Ok(VmStatus::Stopped)
+            Ok(self.next_status.get().unwrap_or(VmStatus::Stopped))
         }
 
         fn test(&self, _artifact: &Path) -> Result<(), ProviderError> {
             self.calls.borrow_mut().push("test");
+            Ok(())
+        }
+
+        fn viewer_url(&self) -> Option<String> {
+            Some("http://viewer".to_owned())
+        }
+    }
+
+    #[derive(Default)]
+    struct RecordingBrowser {
+        opened: RefCell<Vec<String>>,
+    }
+
+    impl Browser for RecordingBrowser {
+        fn open(&self, url: &str) -> anyhow::Result<()> {
+            self.opened.borrow_mut().push(url.to_owned());
             Ok(())
         }
     }
@@ -142,5 +230,46 @@ mod tests {
 
         assert_eq!(run_with_provider(cli, &provider).unwrap(), 0);
         assert_eq!(*provider.calls.borrow(), ["create"]);
+    }
+
+    #[test]
+    fn open_command_parses() {
+        assert!(Cli::try_parse_from(["winvm-rs", "open"]).is_ok());
+    }
+
+    #[test]
+    fn open_creates_then_opens_the_viewer_when_no_vm_exists() {
+        let provider = RecordingProvider::default();
+        provider.next_status.set(Some(VmStatus::NotCreated));
+        let browser = RecordingBrowser::default();
+
+        open_vm(&provider, &browser).unwrap();
+
+        assert_eq!(*provider.calls.borrow(), ["status", "create"]);
+        assert_eq!(*browser.opened.borrow(), ["http://viewer"]);
+    }
+
+    #[test]
+    fn open_starts_a_stopped_vm_then_opens_the_viewer() {
+        let provider = RecordingProvider::default();
+        provider.next_status.set(Some(VmStatus::Stopped));
+        let browser = RecordingBrowser::default();
+
+        open_vm(&provider, &browser).unwrap();
+
+        assert_eq!(*provider.calls.borrow(), ["status", "up"]);
+        assert_eq!(*browser.opened.borrow(), ["http://viewer"]);
+    }
+
+    #[test]
+    fn open_only_opens_the_viewer_when_the_vm_is_already_running() {
+        let provider = RecordingProvider::default();
+        provider.next_status.set(Some(VmStatus::Running));
+        let browser = RecordingBrowser::default();
+
+        open_vm(&provider, &browser).unwrap();
+
+        assert_eq!(*provider.calls.borrow(), ["status"]);
+        assert_eq!(*browser.opened.borrow(), ["http://viewer"]);
     }
 }
