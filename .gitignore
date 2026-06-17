@@ -7,3 +7,6 @@
 # ShellSpec coverage / report output
 /coverage
 /report
+
+# Local install of vm
+.winvm-rs/
