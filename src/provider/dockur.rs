@@ -7,13 +7,16 @@
 use std::{
     fs, io,
     net::{SocketAddr, TcpStream},
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
     thread,
     time::{Duration, Instant},
 };
 
-use super::{Provider, ProviderError, VmConfig, VmStatus};
+use super::{
+    GuestRoot, Provider, ProviderError, SendReport, SendRequest, SentEntry, TransferName, VmConfig,
+    VmStatus,
+};
 
 const IMAGE: &str = "docker.io/dockurr/windows";
 const STOP_TIMEOUT_SECS: &str = "120";
@@ -74,6 +77,8 @@ impl CommandOutput {
 #[serde(rename_all = "PascalCase")]
 struct DockerInspect {
     state: DockerState,
+    #[serde(default)]
+    mounts: Vec<DockerMount>,
 }
 
 #[derive(Debug, serde::Deserialize)]
@@ -81,6 +86,13 @@ struct DockerInspect {
 struct DockerState {
     status: String,
     running: bool,
+}
+
+#[derive(Debug, serde::Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct DockerMount {
+    source: PathBuf,
+    destination: String,
 }
 
 impl Dockur {
@@ -104,6 +116,10 @@ impl Dockur {
     }
 
     fn container_state(&self) -> Result<Option<DockerState>, ProviderError> {
+        Ok(self.container_inspect()?.map(|container| container.state))
+    }
+
+    fn container_inspect(&self) -> Result<Option<DockerInspect>, ProviderError> {
         let args = vec![
             "inspect".to_owned(),
             "--type".to_owned(),
@@ -122,7 +138,17 @@ impl Dockur {
             serde_json::from_str(&output.stdout).map_err(|err| {
                 ProviderError::Backend(format!("failed to parse docker inspect output: {err}"))
             })?;
-        Ok(inspect.pop().map(|container| container.state))
+        Ok(inspect.pop())
+    }
+
+    fn container_shared_dir(&self) -> Option<PathBuf> {
+        self.container_inspect()
+            .ok()
+            .flatten()?
+            .mounts
+            .into_iter()
+            .find(|mount| mount.destination == "/shared")
+            .map(|mount| mount.source)
     }
 
     fn ensure_kvm(&self) -> Result<(), ProviderError> {
@@ -376,6 +402,50 @@ impl Dockur {
             thread::sleep(Duration::from_secs(1));
         }
     }
+
+    fn copy_send_source(
+        &self,
+        shared_dir: &Path,
+        source: &Path,
+        force: bool,
+    ) -> Result<SentEntry, ProviderError> {
+        let metadata = fs::symlink_metadata(source).map_err(|err| {
+            if err.kind() == io::ErrorKind::NotFound {
+                ProviderError::SendSourceNotFound(source.to_path_buf())
+            } else {
+                ProviderError::Transfer(format!("failed to read {}: {err}", source.display()))
+            }
+        })?;
+        let file_type = metadata.file_type();
+        if !file_type.is_file() && !file_type.is_dir() {
+            return Err(ProviderError::SendSourceUnsupported(source.to_path_buf()));
+        }
+
+        let name = TransferName::from_source_path(source)?;
+        let dest = shared_dir.join(name.to_string());
+        fs::create_dir_all(shared_dir).map_err(|err| {
+            ProviderError::Transfer(format!("failed to create {}: {err}", shared_dir.display()))
+        })?;
+        if dest.exists() {
+            if !force {
+                return Err(ProviderError::SendDestinationExists(dest));
+            }
+            remove_destination(&dest)?;
+        }
+
+        if file_type.is_dir() {
+            copy_regular_dir(source, &dest)?;
+        } else {
+            fs::copy(source, &dest).map_err(|err| {
+                ProviderError::Transfer(format!(
+                    "failed to copy {} to {}: {err}",
+                    source.display(),
+                    dest.display()
+                ))
+            })?;
+        }
+        SentEntry::for_shared_root(source.to_path_buf(), dest, name)
+    }
 }
 
 impl Provider for Dockur {
@@ -450,6 +520,23 @@ impl Provider for Dockur {
         self.wait_for_test_result()
     }
 
+    fn send(&self, request: SendRequest) -> Result<SendReport, ProviderError> {
+        let sources = send_sources(&request.paths, Path::new(SendRequest::DEFAULT_SOURCE_DIR))?;
+        let shared_dir = self
+            .container_shared_dir()
+            .unwrap_or_else(|| self.config.shared_dir.clone());
+        let entries = sources
+            .iter()
+            .map(|path| self.copy_send_source(&shared_dir, path, request.force))
+            .collect::<Result<Vec<_>, _>>()?;
+        let guest_root = GuestRoot::try_new("\\\\host.lan\\Data".to_owned())
+            .map_err(|err| ProviderError::Transfer(format!("invalid guest root literal: {err}")))?;
+        Ok(SendReport {
+            entries,
+            guest_root,
+        })
+    }
+
     fn viewer_url(&self) -> Option<String> {
         Some(format!("http://localhost:{}", self.config.web_port))
     }
@@ -513,6 +600,92 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), ProviderError> {
     Ok(())
 }
 
+fn send_sources(paths: &[PathBuf], default_dir: &Path) -> Result<Vec<PathBuf>, ProviderError> {
+    if !paths.is_empty() {
+        return Ok(paths.to_vec());
+    }
+    let metadata = fs::symlink_metadata(default_dir).map_err(|err| {
+        if err.kind() == io::ErrorKind::NotFound {
+            ProviderError::SendDefaultSourceNotFound(default_dir.to_path_buf())
+        } else {
+            ProviderError::Transfer(format!("failed to read {}: {err}", default_dir.display()))
+        }
+    })?;
+    if !metadata.file_type().is_dir() {
+        return Err(ProviderError::SendSourceUnsupported(
+            default_dir.to_path_buf(),
+        ));
+    }
+
+    let mut sources = fs::read_dir(default_dir)
+        .map_err(|err| {
+            ProviderError::Transfer(format!("failed to read {}: {err}", default_dir.display()))
+        })?
+        .map(|entry| {
+            entry.map(|entry| entry.path()).map_err(|err| {
+                ProviderError::Transfer(format!(
+                    "failed to read {} entry: {err}",
+                    default_dir.display()
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    sources.sort();
+    if sources.is_empty() {
+        return Err(ProviderError::SendDefaultSourceEmpty(
+            default_dir.to_path_buf(),
+        ));
+    }
+    Ok(sources)
+}
+
+fn remove_destination(path: &Path) -> Result<(), ProviderError> {
+    let metadata = fs::symlink_metadata(path).map_err(|err| {
+        ProviderError::Transfer(format!("failed to read {}: {err}", path.display()))
+    })?;
+    if metadata.file_type().is_dir() {
+        fs::remove_dir_all(path).map_err(|err| {
+            ProviderError::Transfer(format!("failed to remove {}: {err}", path.display()))
+        })
+    } else {
+        fs::remove_file(path).map_err(|err| {
+            ProviderError::Transfer(format!("failed to remove {}: {err}", path.display()))
+        })
+    }
+}
+
+fn copy_regular_dir(from: &Path, to: &Path) -> Result<(), ProviderError> {
+    fs::create_dir_all(to).map_err(|err| {
+        ProviderError::Transfer(format!("failed to create {}: {err}", to.display()))
+    })?;
+    for entry in fs::read_dir(from).map_err(|err| {
+        ProviderError::Transfer(format!("failed to read {}: {err}", from.display()))
+    })? {
+        let entry = entry.map_err(|err| {
+            ProviderError::Transfer(format!("failed to read {} entry: {err}", from.display()))
+        })?;
+        let source = entry.path();
+        let dest = to.join(entry.file_name());
+        let file_type = entry.file_type().map_err(|err| {
+            ProviderError::Transfer(format!("failed to read {} type: {err}", source.display()))
+        })?;
+        if file_type.is_dir() {
+            copy_regular_dir(&source, &dest)?;
+        } else if file_type.is_file() {
+            fs::copy(&source, &dest).map_err(|err| {
+                ProviderError::Transfer(format!(
+                    "failed to copy {} to {}: {err}",
+                    source.display(),
+                    dest.display()
+                ))
+            })?;
+        } else {
+            return Err(ProviderError::SendSourceUnsupported(source));
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::{
@@ -526,7 +699,7 @@ mod tests {
     };
 
     use super::*;
-    use crate::provider::WinVersion;
+    use crate::provider::{SendRequest, WinVersion};
 
     #[derive(Clone, Default)]
     struct ScriptedDocker {
@@ -563,6 +736,17 @@ mod tests {
             stdout: stdout.to_owned(),
             stderr: stderr.to_owned(),
         }
+    }
+
+    fn inspect_with_shared_mount(shared: &Path) -> String {
+        format!(
+            r#"[{{"State":{{"Status":"running","Running":true}},"Mounts":[{{"Source":"{}","Destination":"/shared"}}]}}]"#,
+            shared.display()
+        )
+    }
+
+    fn push_missing_container(docker: &ScriptedDocker) {
+        docker.push(Ok(output(1, "", "No such object: wvm-test")));
     }
 
     fn temp_root() -> PathBuf {
@@ -694,6 +878,197 @@ mod tests {
             .unwrap();
 
         assert_eq!(docker.calls()[1], ["stop", "--time", "120", "wvm-test"]);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn send_copies_files_to_configured_shared_root_when_no_container_exists() {
+        let root = temp_root();
+        let cfg = config(root.clone());
+        let docker = ScriptedDocker::default();
+        push_missing_container(&docker);
+        let source = root.join("app.exe");
+        fs::write(&source, "binary").unwrap();
+
+        let report = Dockur::with_runner(cfg.clone(), docker.clone())
+            .send(SendRequest {
+                force: false,
+                paths: vec![source],
+            })
+            .unwrap();
+
+        assert_eq!(
+            fs::read_to_string(cfg.shared_dir.join("app.exe")).unwrap(),
+            "binary"
+        );
+        assert_eq!(report.entries.len(), 1);
+        assert_eq!(report.entries[0].name.to_string(), "app.exe");
+        assert_eq!(report.entries[0].source, root.join("app.exe"));
+        assert_eq!(report.entries[0].host_dest, cfg.shared_dir.join("app.exe"));
+        assert_eq!(
+            report.entries[0].guest_dest.to_string(),
+            "Desktop\\Shared\\app.exe"
+        );
+        assert_eq!(report.guest_root.to_string(), "\\\\host.lan\\Data");
+        assert_eq!(
+            docker.calls()[0],
+            ["inspect", "--type", "container", "wvm-test"]
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn send_uses_existing_container_shared_mount_over_configured_shared_dir() {
+        let root = temp_root();
+        let cfg = config(root.clone());
+        let mounted_shared = root.join("mounted-shared");
+        let docker = ScriptedDocker::default();
+        docker.push(Ok(output(
+            0,
+            &inspect_with_shared_mount(&mounted_shared),
+            "",
+        )));
+        let source = root.join("app.exe");
+        fs::write(&source, "binary").unwrap();
+
+        let report = Dockur::with_runner(cfg.clone(), docker.clone())
+            .send(SendRequest {
+                force: false,
+                paths: vec![source],
+            })
+            .unwrap();
+
+        assert!(!cfg.shared_dir.join("app.exe").exists());
+        assert_eq!(
+            fs::read_to_string(mounted_shared.join("app.exe")).unwrap(),
+            "binary"
+        );
+        assert_eq!(report.entries[0].host_dest, mounted_shared.join("app.exe"));
+        assert_eq!(
+            docker.calls()[0],
+            ["inspect", "--type", "container", "wvm-test"]
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn send_sources_default_to_shared_vm_contents_when_no_paths_are_given() {
+        let root = temp_root();
+        let default_dir = root.join(SendRequest::DEFAULT_SOURCE_DIR);
+        fs::create_dir_all(default_dir.join("assets")).unwrap();
+        fs::write(default_dir.join("hello.txt"), "hello").unwrap();
+
+        let sources = send_sources(&[], &default_dir).unwrap();
+
+        assert_eq!(
+            sources,
+            [default_dir.join("assets"), default_dir.join("hello.txt")]
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn send_sources_fail_when_default_shared_vm_folder_is_missing_or_empty() {
+        let root = temp_root();
+        let default_dir = root.join(SendRequest::DEFAULT_SOURCE_DIR);
+
+        let missing = send_sources(&[], &default_dir).unwrap_err();
+        assert!(matches!(
+            missing,
+            ProviderError::SendDefaultSourceNotFound(_)
+        ));
+
+        fs::create_dir_all(&default_dir).unwrap();
+        let empty = send_sources(&[], &default_dir).unwrap_err();
+        assert!(matches!(empty, ProviderError::SendDefaultSourceEmpty(_)));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn send_copies_directories_recursively_to_shared_root() {
+        let root = temp_root();
+        let cfg = config(root.clone());
+        let docker = ScriptedDocker::default();
+        push_missing_container(&docker);
+        let source = root.join("assets");
+        fs::create_dir_all(source.join("icons")).unwrap();
+        fs::write(source.join("icons/app.ico"), "icon").unwrap();
+
+        let report = Dockur::with_runner(cfg.clone(), docker.clone())
+            .send(SendRequest {
+                force: false,
+                paths: vec![source],
+            })
+            .unwrap();
+
+        assert_eq!(
+            fs::read_to_string(cfg.shared_dir.join("assets/icons/app.ico")).unwrap(),
+            "icon"
+        );
+        assert_eq!(report.entries[0].name.to_string(), "assets");
+        assert_eq!(report.entries[0].source, root.join("assets"));
+        assert_eq!(report.entries[0].host_dest, cfg.shared_dir.join("assets"));
+        assert_eq!(
+            report.entries[0].guest_dest.to_string(),
+            "Desktop\\Shared\\assets"
+        );
+        assert_eq!(
+            docker.calls()[0],
+            ["inspect", "--type", "container", "wvm-test"]
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn send_fails_when_destination_exists_without_force() {
+        let root = temp_root();
+        let cfg = config(root.clone());
+        let docker = ScriptedDocker::default();
+        push_missing_container(&docker);
+        let source = root.join("app.exe");
+        fs::write(&source, "new").unwrap();
+        fs::create_dir_all(&cfg.shared_dir).unwrap();
+        fs::write(cfg.shared_dir.join("app.exe"), "old").unwrap();
+
+        let err = Dockur::with_runner(cfg.clone(), docker)
+            .send(SendRequest {
+                force: false,
+                paths: vec![source],
+            })
+            .unwrap_err();
+
+        assert!(err.to_string().contains("destination already exists"));
+        assert_eq!(
+            fs::read_to_string(cfg.shared_dir.join("app.exe")).unwrap(),
+            "old"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn send_force_replaces_existing_destination_directories() {
+        let root = temp_root();
+        let cfg = config(root.clone());
+        let docker = ScriptedDocker::default();
+        push_missing_container(&docker);
+        let source = root.join("assets");
+        fs::create_dir_all(&source).unwrap();
+        fs::write(source.join("new.txt"), "new").unwrap();
+        fs::create_dir_all(cfg.shared_dir.join("assets")).unwrap();
+        fs::write(cfg.shared_dir.join("assets/old.txt"), "old").unwrap();
+
+        Dockur::with_runner(cfg.clone(), docker)
+            .send(SendRequest {
+                force: true,
+                paths: vec![source],
+            })
+            .unwrap();
+
+        assert!(!cfg.shared_dir.join("assets/old.txt").exists());
+        assert_eq!(
+            fs::read_to_string(cfg.shared_dir.join("assets/new.txt")).unwrap(),
+            "new"
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

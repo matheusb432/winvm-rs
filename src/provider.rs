@@ -3,6 +3,7 @@
 
 use std::{env, fmt, fs, path::Path, path::PathBuf};
 
+use nutype::nutype;
 use serde::Deserialize;
 
 pub mod dockur;
@@ -48,9 +49,80 @@ pub trait Provider {
     /// [`ProviderError::NotCreated`] if no VM exists, or a backend failure.
     fn test(&self, artifact: &Path) -> Result<(), ProviderError>;
 
+    fn send(&self, request: SendRequest) -> Result<SendReport, ProviderError>;
+
     /// The URL a human opens to use the running VM (dockur's web viewer), or `None` for a backend
     /// with no such viewer.
     fn viewer_url(&self) -> Option<String>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendRequest {
+    pub force: bool,
+    pub paths: Vec<PathBuf>,
+}
+
+impl SendRequest {
+    pub const DEFAULT_SOURCE_DIR: &'static str = "shared-vm";
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SendReport {
+    pub entries: Vec<SentEntry>,
+    pub guest_root: GuestRoot,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SentEntry {
+    pub source: PathBuf,
+    pub host_dest: PathBuf,
+    pub name: TransferName,
+    pub guest_dest: GuestPath,
+}
+
+#[nutype(validate(not_empty), derive(Debug, Clone, PartialEq, Eq, Display))]
+pub struct TransferName(String);
+
+#[nutype(validate(not_empty), derive(Debug, Clone, PartialEq, Eq, Display))]
+pub struct GuestPath(String);
+
+#[nutype(validate(not_empty), derive(Debug, Clone, PartialEq, Eq, Display))]
+pub struct GuestRoot(String);
+
+impl SentEntry {
+    pub fn for_shared_root(
+        source: PathBuf,
+        host_dest: PathBuf,
+        name: TransferName,
+    ) -> Result<Self, ProviderError> {
+        let guest_dest = GuestPath::try_new(format!("Desktop\\Shared\\{name}")).map_err(|err| {
+            ProviderError::TransferNameInvalid {
+                path: PathBuf::from(name.to_string()),
+                reason: err.to_string(),
+            }
+        })?;
+        Ok(Self {
+            source,
+            host_dest,
+            name,
+            guest_dest,
+        })
+    }
+}
+
+impl TransferName {
+    pub fn from_source_path(path: &Path) -> Result<Self, ProviderError> {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+            return Err(ProviderError::TransferNameInvalid {
+                path: path.to_path_buf(),
+                reason: "source path must end in a UTF-8 file or directory name".to_owned(),
+            });
+        };
+        Self::try_new(name.to_owned()).map_err(|err| ProviderError::TransferNameInvalid {
+            path: path.to_path_buf(),
+            reason: err.to_string(),
+        })
+    }
 }
 
 /// Backend-agnostic VM lifecycle state. A provider maps its native state (for dockur, `docker
@@ -121,6 +193,27 @@ pub enum ProviderError {
     /// The guest-side test runner reported a failing exit code.
     #[error("guest test failed: {0}")]
     GuestFailed(String),
+
+    #[error("send source not found: {0}")]
+    SendSourceNotFound(PathBuf),
+
+    #[error("send source is not a regular file or directory: {0}")]
+    SendSourceUnsupported(PathBuf),
+
+    #[error("default send folder not found: {0}")]
+    SendDefaultSourceNotFound(PathBuf),
+
+    #[error("default send folder is empty: {0}")]
+    SendDefaultSourceEmpty(PathBuf),
+
+    #[error("destination already exists: {0}")]
+    SendDestinationExists(PathBuf),
+
+    #[error("invalid transfer name for {}: {reason}", path.display())]
+    TransferNameInvalid { path: PathBuf, reason: String },
+
+    #[error("transfer failed: {0}")]
+    Transfer(String),
 }
 
 /// Resolved configuration a provider provisions from. [`Default`] yields the lean dockur

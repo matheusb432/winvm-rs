@@ -1,6 +1,12 @@
 //! Behavior tests: run the built binary and assert stdout / stderr / exit codes (assert_cmd).
 //! Exit-code contract (AGENTS.md): 0 success, 1 internal error, 2 usage/bad args (clap).
 
+use std::{
+    fs,
+    path::PathBuf,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
 use assert_cmd::Command;
 use predicates::str::contains;
 
@@ -28,6 +34,14 @@ fn winvm() -> Command {
     cmd
 }
 
+fn temp_root() -> PathBuf {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    std::env::temp_dir().join(format!("winvm-rs-cli-test-{now}"))
+}
+
 #[test]
 fn version_flag_succeeds() {
     winvm().arg("--version").assert().success();
@@ -49,7 +63,8 @@ fn help_lists_the_lifecycle_commands() {
         .stdout(contains("up"))
         .stdout(contains("down"))
         .stdout(contains("status"))
-        .stdout(contains("test"));
+        .stdout(contains("test"))
+        .stdout(contains("send"));
 }
 
 #[test]
@@ -93,4 +108,76 @@ fn test_with_missing_artifact_fails_before_backend_work() {
         .failure()
         .code(1)
         .stderr(contains("artifact not found"));
+}
+
+#[test]
+fn send_copies_file_and_prints_guest_location_without_backend_work() {
+    let root = temp_root();
+    fs::create_dir_all(&root).unwrap();
+    let source = root.join("app.exe");
+    fs::write(&source, "binary").unwrap();
+    let shared = root.join("shared");
+
+    winvm()
+        .args(["send", source.to_str().unwrap()])
+        .env("WINVM_RS_SHARED_DIR", &shared)
+        .env("PATH", "")
+        .assert()
+        .success()
+        .stdout(contains("sent app.exe -> Desktop\\Shared\\app.exe"))
+        .stdout(contains("guest root: \\\\host.lan\\Data"));
+
+    assert_eq!(
+        fs::read_to_string(shared.join("app.exe")).unwrap(),
+        "binary"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn send_without_paths_copies_shared_vm_contents() {
+    let root = temp_root();
+    let default_dir = root.join("shared-vm");
+    fs::create_dir_all(&default_dir).unwrap();
+    fs::write(default_dir.join("hello.txt"), "hello").unwrap();
+    let shared = root.join("shared");
+
+    winvm()
+        .arg("send")
+        .current_dir(&root)
+        .env("WINVM_RS_SHARED_DIR", &shared)
+        .env("PATH", "")
+        .assert()
+        .success()
+        .stdout(contains("sent hello.txt -> Desktop\\Shared\\hello.txt"));
+
+    assert_eq!(
+        fs::read_to_string(shared.join("hello.txt")).unwrap(),
+        "hello"
+    );
+    assert!(!shared.join("shared-vm").exists());
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn send_existing_destination_is_a_runtime_error_without_force() {
+    let root = temp_root();
+    fs::create_dir_all(&root).unwrap();
+    let source = root.join("app.exe");
+    fs::write(&source, "new").unwrap();
+    let shared = root.join("shared");
+    fs::create_dir_all(&shared).unwrap();
+    fs::write(shared.join("app.exe"), "old").unwrap();
+
+    winvm()
+        .args(["send", source.to_str().unwrap()])
+        .env("WINVM_RS_SHARED_DIR", &shared)
+        .env("PATH", "")
+        .assert()
+        .failure()
+        .code(1)
+        .stderr(contains("destination already exists"));
+
+    assert_eq!(fs::read_to_string(shared.join("app.exe")).unwrap(), "old");
+    fs::remove_dir_all(root).unwrap();
 }

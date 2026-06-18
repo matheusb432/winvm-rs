@@ -10,7 +10,7 @@ use std::process::Command as ProcessCommand;
 use anyhow::Context;
 use clap::{Parser, Subcommand};
 
-use crate::provider::{Provider, VmConfig, VmStatus, dockur::Dockur};
+use crate::provider::{Provider, SendRequest, VmConfig, VmStatus, dockur::Dockur};
 
 pub mod provider;
 
@@ -37,6 +37,14 @@ pub enum Command {
     Test {
         /// Path to the build artifact (e.g. the `.exe`) to run inside the VM.
         artifact: PathBuf,
+    },
+    /// Copy files or directories into the VM shared folder without starting it.
+    Send {
+        /// Replace existing destinations in the shared folder.
+        #[arg(long)]
+        force: bool,
+        /// Files or directories to copy into the shared folder; defaults to the contents of shared-vm/.
+        paths: Vec<PathBuf>,
     },
     /// Bring the VM up (create or start as needed) and open its viewer to use it.
     Open,
@@ -124,6 +132,13 @@ fn run_with_provider(cli: Cli, provider: &impl Provider) -> anyhow::Result<i32> 
         Command::Down => provider.down()?,
         Command::Status => println!("{}", provider.status()?),
         Command::Test { artifact } => provider.test(&artifact)?,
+        Command::Send { force, paths } => {
+            let report = provider.send(SendRequest { force, paths })?;
+            for entry in report.entries {
+                println!("sent {} -> {}", entry.name, entry.guest_dest);
+            }
+            println!("guest root: {}", report.guest_root);
+        }
         Command::Open => open_vm(provider, &SystemBrowser)?,
     }
     Ok(0)
@@ -141,6 +156,7 @@ mod tests {
     #[derive(Default)]
     struct RecordingProvider {
         calls: RefCell<Vec<&'static str>>,
+        sent: RefCell<Vec<(bool, Vec<PathBuf>)>>,
         // None -> Stopped; set to script what `status` reports.
         next_status: Cell<Option<VmStatus>>,
     }
@@ -169,6 +185,21 @@ mod tests {
         fn test(&self, _artifact: &Path) -> Result<(), ProviderError> {
             self.calls.borrow_mut().push("test");
             Ok(())
+        }
+
+        fn send(
+            &self,
+            request: crate::provider::SendRequest,
+        ) -> Result<crate::provider::SendReport, ProviderError> {
+            self.calls.borrow_mut().push("send");
+            self.sent
+                .borrow_mut()
+                .push((request.force, request.paths.clone()));
+            Ok(crate::provider::SendReport {
+                entries: Vec::new(),
+                guest_root: crate::provider::GuestRoot::try_new("\\\\host.lan\\Data".to_owned())
+                    .unwrap(),
+            })
         }
 
         fn viewer_url(&self) -> Option<String> {
@@ -208,6 +239,31 @@ mod tests {
     }
 
     #[test]
+    fn send_command_takes_one_or_more_paths_and_optional_force() {
+        let cli =
+            Cli::try_parse_from(["winvm-rs", "send", "--force", "dist/app.exe", "dist/assets"])
+                .unwrap();
+        let Command::Send { force, paths } = cli.command else {
+            panic!("expected the `send` command");
+        };
+        assert!(force);
+        assert_eq!(
+            paths,
+            [PathBuf::from("dist/app.exe"), PathBuf::from("dist/assets")]
+        );
+    }
+
+    #[test]
+    fn send_can_omit_paths_to_use_the_default_shared_vm_folder() {
+        let cli = Cli::try_parse_from(["winvm-rs", "send"]).unwrap();
+        let Command::Send { force, paths } = cli.command else {
+            panic!("expected the `send` command");
+        };
+        assert!(!force);
+        assert!(paths.is_empty());
+    }
+
+    #[test]
     fn test_requires_an_artifact() {
         assert!(Cli::try_parse_from(["winvm-rs", "test"]).is_err());
     }
@@ -230,6 +286,25 @@ mod tests {
 
         assert_eq!(run_with_provider(cli, &provider).unwrap(), 0);
         assert_eq!(*provider.calls.borrow(), ["create"]);
+    }
+
+    #[test]
+    fn send_dispatches_to_the_provider_without_lifecycle_work() {
+        let cli =
+            Cli::try_parse_from(["winvm-rs", "send", "--force", "dist/app.exe", "dist/assets"])
+                .unwrap();
+        let provider = RecordingProvider::default();
+
+        assert_eq!(run_with_provider(cli, &provider).unwrap(), 0);
+
+        assert_eq!(*provider.calls.borrow(), ["send"]);
+        assert_eq!(
+            *provider.sent.borrow(),
+            [(
+                true,
+                vec![PathBuf::from("dist/app.exe"), PathBuf::from("dist/assets")]
+            )]
+        );
     }
 
     #[test]

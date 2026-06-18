@@ -5,11 +5,11 @@ Spin up a lean Windows 11 VM from Linux to test release builds of desktop apps.
 ## Status: dockur provider automation
 
 Backend selected — **dockur/windows** (Docker + KVM), Win11 LTSC by default (ADR-0001). The clap
-surface exposes the VM lifecycle — `create` / `up` / `down` / `status` / `test` / `open` — over a
-backend-agnostic `Provider` seam. The dockur adapter drives the Docker CLI, mounts `/storage`,
-`/shared`, and `/oem`, maps `docker inspect` plus an RDP readiness probe to `VmStatus`, and stages
-`test <artifact>` through the dockur shared folder with a guest-side runner installed from
-`/oem/install.bat`.
+surface exposes the VM lifecycle — `create` / `up` / `down` / `status` / `test` / `send` / `open`
+— over a backend-agnostic `Provider` seam. The dockur adapter drives the Docker CLI, mounts
+`/storage`, `/shared`, and `/oem`, maps `docker inspect` plus an RDP readiness probe to `VmStatus`,
+stages `test <artifact>` through the dockur shared folder with a guest-side runner installed from
+`/oem/install.bat`, and passively copies `send <paths>...` into the shared root.
 
 Runtime use needs Docker + `/dev/kvm` on the host. The first `create` is still the slow Windows
 install; later `test` runs reset `/storage` from a host-side golden copy before starting the VM.
@@ -78,9 +78,19 @@ winvm-rs create              # docker run dockurr/windows and perform first Wind
 winvm-rs up                  # docker start
 winvm-rs status              # not created | provisioning | stopped | running | unknown
 winvm-rs test build/app.exe  # reset storage from golden, stage artifact, run in guest
+winvm-rs send                # copy shared-vm/* into Desktop\Shared
+winvm-rs send dist/app.exe   # copy explicit paths into Desktop\Shared
 winvm-rs down                # docker stop
 winvm-rs open                # create-or-start the VM, then open the web viewer to use it
 ```
+
+`send [--force] [paths]...` copies regular files and directories recursively into the shared root.
+With no paths, it sends the contents of the gitignored `shared-vm/` folder, so the daily workflow is
+drop files there and run `winvm-rs send`. If the VM container exists, it uses Docker's actual
+`/shared` bind source, so the command still works when run from a different directory than
+`create`. If no container/mount is discoverable, it falls back to configured `shared_dir`
+(`.winvm-rs/shared` by default) for offline staging. It never starts the VM, resets golden storage,
+or writes guest runner files. Existing destinations fail unless `--force` is set.
 
 `open` is the one-command, end-user bring-up: it brings the VM up (creating or starting as needed,
 leaving a running one alone) and opens dockur's web viewer (`http://localhost:<web_port>`) in the

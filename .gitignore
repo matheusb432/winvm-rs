@@ -10,3 +10,6 @@
 
 # Local install of vm
 .winvm-rs/
+
+# Local inbox for files sent to the VM with `winvm-rs send`
+/shared-vm/

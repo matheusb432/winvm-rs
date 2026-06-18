@@ -23,6 +23,10 @@
 - `winvm-rs bogus` → unknown-command message, exit 2.
 - `WINVM_RS_KVM_PATH=/definitely/not/dev/kvm winvm-rs create` → clear KVM error, exit 1.
 - `PATH= winvm-rs status` → clear Docker-not-found error, exit 1.
+- `winvm-rs send` → copies the contents of gitignored `shared-vm/`; `winvm-rs send <path>` copies
+  explicit files/directories into the existing container's `/shared` bind source when discoverable,
+  falls back to `shared_dir` for offline staging, prints Desktop `Shared` guest paths, and returns
+  exit 1 for missing sources, an absent/empty default folder, or destination collisions.
 - `just test` → cargo tests + install ShellSpec suite green.
 - `just fmt-check` → taplo TOML check + `cargo fmt --check`.
 
@@ -35,6 +39,12 @@
 - `winvm-rs test <artifact>` requires an existing VM. It stops the container, seeds or restores the
   golden storage copy, starts the VM, waits for RDP readiness, stages the artifact under `/shared`,
   and waits for the guest runner to write `exit-code.txt`.
+- `winvm-rs send [--force] [paths]...` is passive: with no paths it copies the contents of
+  gitignored `shared-vm/`; with paths it copies those explicit files/directories. It targets Docker's
+  existing `/shared` bind source when the VM container is present, otherwise the configured shared
+  root for offline staging. It does not start the VM, reset golden storage, or write guest runner
+  files. Existing destinations fail unless `--force` is set. In Windows, the files appear under
+  Desktop `Shared` / `\\host.lan\Data`.
 - `winvm-rs open` (or `just vm`) is the one-command end-user bring-up: it creates or starts the VM
   as needed (leaving a running one alone) and opens dockur's web viewer
   (`http://localhost:<web_port>`) in the host browser via `xdg-open` (Linux) / `start` (Git Bash).

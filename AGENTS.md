@@ -2,20 +2,21 @@
 
 `winvm-rs` is a standalone Rust CLI: a thin wrapper that spins up a lean Windows 11 VM from
 Linux for testing release builds of desktop apps (e.g. wne). The VM backend is **dockur/windows**
-(Docker + KVM, Win11 LTSC; ADR-0001); `src/` exposes the VM lifecycle (`create`/`up`/`down`/`status`/`test`/`open`)
-over a backend-agnostic `Provider` seam; the dockur adapter drives Docker CLI lifecycle,
-host-side golden storage reset, and `/shared` artifact staging.
+(Docker + KVM, Win11 LTSC; ADR-0001); `src/` exposes the VM lifecycle/send surface
+(`create`/`up`/`down`/`status`/`test`/`send`/`open`) over a backend-agnostic `Provider` seam; the
+dockur adapter drives Docker CLI lifecycle, host-side golden storage reset, `/shared` artifact
+staging, and passive shared-folder sends.
 
 ## Architecture
 
 - Built on **clap-derive** (ADR-0002): the `Cli`/`Command` structs in `src/lib.rs` are the
   single source of truth for `--help`/`--version`/validation — no hand-curated help.
-- `src/lib.rs` - `Cli` (clap `Parser`) + `Command` (clap `Subcommand`, the VM lifecycle) +
-  `run(cli) -> anyhow::Result<i32>` dispatching through the `Provider` seam. `src/main.rs` parses
-  argv and maps the result to a `process::exit` code.
+- `src/lib.rs` - `Cli` (clap `Parser`) + `Command` (clap `Subcommand`, the VM lifecycle/send
+  surface) + `run(cli) -> anyhow::Result<i32>` dispatching through the `Provider` seam.
+  `src/main.rs` parses argv and maps the result to a `process::exit` code.
 - `src/provider.rs` - the backend-agnostic `Provider` trait + `VmStatus` / `ProviderError` /
   `VmConfig` / `WinVersion` (ADR-0001). `src/provider/dockur.rs` - the dockur/windows adapter
-  (Docker CLI lifecycle + `/oem` guest runner + `/shared` artifact handoff).
+  (Docker CLI lifecycle + `/oem` guest runner + `/shared` artifact handoff and passive file sends).
 
 ## Exit Codes
 
