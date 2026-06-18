@@ -14,8 +14,8 @@ use std::{
 };
 
 use super::{
-    GuestRoot, Provider, ProviderError, SendReport, SendRequest, SentEntry, TransferName, VmConfig,
-    VmStatus,
+    GuestRoot, Provider, ProviderError, SendReport, SendRequest, SentEntry, VmConfig, VmStatus,
+    send::{self, TransferName},
 };
 
 const IMAGE: &str = "docker.io/dockurr/windows";
@@ -521,7 +521,9 @@ impl Provider for Dockur {
     }
 
     fn send(&self, request: SendRequest) -> Result<SendReport, ProviderError> {
-        let sources = send_sources(&request.paths, Path::new(SendRequest::DEFAULT_SOURCE_DIR))?;
+        let sources = send::select_sources(&request.paths, || {
+            default_send_sources(Path::new(SendRequest::DEFAULT_SOURCE_DIR))
+        })?;
         let shared_dir = self
             .container_shared_dir()
             .unwrap_or_else(|| self.config.shared_dir.clone());
@@ -600,10 +602,7 @@ fn copy_dir(from: &Path, to: &Path) -> Result<(), ProviderError> {
     Ok(())
 }
 
-fn send_sources(paths: &[PathBuf], default_dir: &Path) -> Result<Vec<PathBuf>, ProviderError> {
-    if !paths.is_empty() {
-        return Ok(paths.to_vec());
-    }
+fn default_send_sources(default_dir: &Path) -> Result<Vec<PathBuf>, ProviderError> {
     let metadata = fs::symlink_metadata(default_dir).map_err(|err| {
         if err.kind() == io::ErrorKind::NotFound {
             ProviderError::SendDefaultSourceNotFound(default_dir.to_path_buf())
@@ -952,13 +951,13 @@ mod tests {
     }
 
     #[test]
-    fn send_sources_default_to_shared_vm_contents_when_no_paths_are_given() {
+    fn default_send_sources_reads_shared_vm_contents() {
         let root = temp_root();
         let default_dir = root.join(SendRequest::DEFAULT_SOURCE_DIR);
         fs::create_dir_all(default_dir.join("assets")).unwrap();
         fs::write(default_dir.join("hello.txt"), "hello").unwrap();
 
-        let sources = send_sources(&[], &default_dir).unwrap();
+        let sources = default_send_sources(&default_dir).unwrap();
 
         assert_eq!(
             sources,
@@ -968,18 +967,18 @@ mod tests {
     }
 
     #[test]
-    fn send_sources_fail_when_default_shared_vm_folder_is_missing_or_empty() {
+    fn default_send_sources_fail_when_shared_vm_folder_is_missing_or_empty() {
         let root = temp_root();
         let default_dir = root.join(SendRequest::DEFAULT_SOURCE_DIR);
 
-        let missing = send_sources(&[], &default_dir).unwrap_err();
+        let missing = default_send_sources(&default_dir).unwrap_err();
         assert!(matches!(
             missing,
             ProviderError::SendDefaultSourceNotFound(_)
         ));
 
         fs::create_dir_all(&default_dir).unwrap();
-        let empty = send_sources(&[], &default_dir).unwrap_err();
+        let empty = default_send_sources(&default_dir).unwrap_err();
         assert!(matches!(empty, ProviderError::SendDefaultSourceEmpty(_)));
         fs::remove_dir_all(root).unwrap();
     }
