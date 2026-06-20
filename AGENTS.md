@@ -67,8 +67,6 @@ in plans, tags, fixtures, or harness metadata instead.
   detect with `uname` (`cli_exe_suffix`), never silently fail. Fix Windows-only assumptions on sight.
 - **Comments: brief, only when WHY is non-obvious.** Single-line Better-Comments markers
   (`// !` / `// ?` / `// *` / `// TODO:`). No doc blocks.
-- **Never push agentically** - pushes are human-only. Commit locally.
-- **Commit style (conventional).** `type(scope?): subject` - lowercase; no trailing period.
 - **Respond in English.** Code follows Rust conventions.
 
 ## Claude Code skill bridge
