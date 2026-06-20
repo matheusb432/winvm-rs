@@ -160,7 +160,7 @@ fn send_without_paths_copies_shared_vm_contents() {
 }
 
 #[test]
-fn send_existing_destination_is_a_runtime_error_without_force() {
+fn send_replaces_existing_file_destination_without_force() {
     let root = temp_root();
     fs::create_dir_all(&root).unwrap();
     let source = root.join("app.exe");
@@ -174,10 +174,9 @@ fn send_existing_destination_is_a_runtime_error_without_force() {
         .env("WINVM_RS_SHARED_DIR", &shared)
         .env("PATH", "")
         .assert()
-        .failure()
-        .code(1)
-        .stderr(contains("destination already exists"));
+        .success()
+        .stdout(contains("sent app.exe -> Desktop\\Shared\\app.exe"));
 
-    assert_eq!(fs::read_to_string(shared.join("app.exe")).unwrap(), "old");
+    assert_eq!(fs::read_to_string(shared.join("app.exe")).unwrap(), "new");
     fs::remove_dir_all(root).unwrap();
 }

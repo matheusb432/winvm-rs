@@ -90,7 +90,8 @@ drop files there and run `winvm-rs send`. If the VM container exists, it uses Do
 `/shared` bind source, so the command still works when run from a different directory than
 `create`. If no container/mount is discoverable, it falls back to configured `shared_dir`
 (`.winvm-rs/shared` by default) for offline staging. It never starts the VM, resets golden storage,
-or writes guest runner files. Existing destinations fail unless `--force` is set.
+or writes guest runner files. Existing regular files are refreshed in place; replacing directories
+or changing a destination's file/directory type requires `--force`.
 
 `open` is the one-command, end-user bring-up: it brings the VM up (creating or starting as needed,
 leaving a running one alone) and opens dockur's web viewer (`http://localhost:<web_port>`) in the

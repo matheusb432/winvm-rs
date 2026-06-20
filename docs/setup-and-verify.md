@@ -26,7 +26,8 @@
 - `winvm-rs send` → copies the contents of gitignored `shared-vm/`; `winvm-rs send <path>` copies
   explicit files/directories into the existing container's `/shared` bind source when discoverable,
   falls back to `shared_dir` for offline staging, prints Desktop `Shared` guest paths, and returns
-  exit 1 for missing sources, an absent/empty default folder, or destination collisions.
+  exit 1 for missing sources, an absent/empty default folder, or directory/type destination
+  collisions without `--force`.
 - `just test` → cargo tests + install ShellSpec suite green.
 - `just fmt-check` → taplo TOML check + `cargo fmt --check`.
 
@@ -43,8 +44,9 @@
   gitignored `shared-vm/`; with paths it copies those explicit files/directories. It targets Docker's
   existing `/shared` bind source when the VM container is present, otherwise the configured shared
   root for offline staging. It does not start the VM, reset golden storage, or write guest runner
-  files. Existing destinations fail unless `--force` is set. In Windows, the files appear under
-  Desktop `Shared` / `\\host.lan\Data`.
+  files. Existing regular files are refreshed in place; replacing directories or changing a
+  destination's file/directory type requires `--force`. In Windows, the files appear under Desktop
+  `Shared` / `\\host.lan\Data`.
 - `winvm-rs open` (or `just vm`) is the one-command end-user bring-up: it creates or starts the VM
   as needed (leaving a running one alone) and opens dockur's web viewer
   (`http://localhost:<web_port>`) in the host browser via `xdg-open` (Linux) / `start` (Git Bash).

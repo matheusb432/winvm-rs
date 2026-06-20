@@ -332,7 +332,7 @@ fn send_copies_directories_recursively_to_shared_root() {
 }
 
 #[test]
-fn send_fails_when_destination_exists_without_force() {
+fn send_replaces_existing_file_destination_without_force() {
     let root = temp_root();
     let cfg = config(root.clone());
     let docker = ScriptedDocker::default();
@@ -341,6 +341,32 @@ fn send_fails_when_destination_exists_without_force() {
     fs::write(&source, "new").unwrap();
     fs::create_dir_all(&cfg.shared_dir).unwrap();
     fs::write(cfg.shared_dir.join("app.exe"), "old").unwrap();
+
+    Dockur::with_runner(cfg.clone(), docker)
+        .send(SendRequest {
+            force: false,
+            paths: vec![source],
+        })
+        .unwrap();
+
+    assert_eq!(
+        fs::read_to_string(cfg.shared_dir.join("app.exe")).unwrap(),
+        "new"
+    );
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn send_still_requires_force_to_replace_existing_destination_directories() {
+    let root = temp_root();
+    let cfg = config(root.clone());
+    let docker = ScriptedDocker::default();
+    push_missing_container(&docker);
+    let source = root.join("assets");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("new.txt"), "new").unwrap();
+    fs::create_dir_all(cfg.shared_dir.join("assets")).unwrap();
+    fs::write(cfg.shared_dir.join("assets/old.txt"), "old").unwrap();
 
     let err = Dockur::with_runner(cfg.clone(), docker)
         .send(SendRequest {
@@ -351,7 +377,7 @@ fn send_fails_when_destination_exists_without_force() {
 
     assert!(err.to_string().contains("destination already exists"));
     assert_eq!(
-        fs::read_to_string(cfg.shared_dir.join("app.exe")).unwrap(),
+        fs::read_to_string(cfg.shared_dir.join("assets/old.txt")).unwrap(),
         "old"
     );
     fs::remove_dir_all(root).unwrap();

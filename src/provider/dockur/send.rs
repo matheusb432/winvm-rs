@@ -55,11 +55,16 @@ impl Dockur {
         fs::create_dir_all(shared_dir).map_err(|err| {
             ProviderError::Transfer(format!("failed to create {}: {err}", shared_dir.display()))
         })?;
-        if dest.exists() {
-            if !force {
-                return Err(ProviderError::SendDestinationExists(dest));
+        if let Some(dest_type) = existing_destination_type(&dest)? {
+            let can_refresh_file = file_type.is_file() && dest_type.is_file();
+            if !can_refresh_file {
+                if !force {
+                    return Err(ProviderError::SendDestinationExists(dest));
+                }
+                remove_destination(&dest)?;
+            } else if force {
+                remove_destination(&dest)?;
             }
-            remove_destination(&dest)?;
         }
 
         if file_type.is_dir() {
@@ -74,6 +79,17 @@ impl Dockur {
             })?;
         }
         SentEntry::for_shared_root(source.to_path_buf(), dest, name)
+    }
+}
+
+fn existing_destination_type(path: &Path) -> Result<Option<fs::FileType>, ProviderError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata.file_type())),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(ProviderError::Transfer(format!(
+            "failed to read {}: {err}",
+            path.display()
+        ))),
     }
 }
 
