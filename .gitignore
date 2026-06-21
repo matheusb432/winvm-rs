@@ -18,7 +18,7 @@
 /.worktrees/**
 !/.worktrees/.gitkeep
 
-# >>> CFG: shared ignored articts
+# >>> CFG: shared ignored artifacts
 # superpowers audit artifacts
 .superpowers/
 
