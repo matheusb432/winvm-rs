@@ -1,0 +1,4 @@
+# Shared rustfmt config, synced into every Rust repo by `cfgtool repos sync-rustfmt`.
+# Defaults otherwise; only edition (now uniform fleet-wide) and LF endings (Linux-first) are pinned.
+edition = "2024"
+newline_style = "Unix"
