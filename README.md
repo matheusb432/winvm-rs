@@ -35,7 +35,7 @@ just run --help    # build if missing, then run target/release/winvm-rs[.exe]
 just install      # idempotent: build + place on PATH (Linux; Windows via Git Bash)
 just uninstall    # remove the binary (--remove-config also deletes config; confirms)
 just test         # cargo test + ShellSpec suites
-just fmt-check     # taplo fmt --check + cargo fmt --check
+just fmt-check     # taplo fmt --check + pinned-nightly cargo fmt --check (.rustfmt-nightly)
 ```
 
 On Ubuntu, `./install-winvm-rs.sh` additionally ensures `~/.local/bin` is on your `PATH`.

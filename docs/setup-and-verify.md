@@ -29,7 +29,7 @@
   exit 1 for missing sources, an absent/empty default folder, or directory/type destination
   collisions without `--force`.
 - `just test` → cargo tests + install ShellSpec suite green.
-- `just fmt-check` → taplo TOML check + `cargo fmt --check`.
+- `just fmt-check` → taplo TOML check + pinned-nightly `cargo +"$(cat .rustfmt-nightly)" fmt --check`.
 
 ## Runtime VM Use
 - Host requirements: Docker on `PATH`, a working Docker daemon, and `/dev/kvm`.
