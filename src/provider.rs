@@ -1,7 +1,10 @@
 //! Backend-agnostic VM provider seam (ADR-0001). The command surface depends only on the
 //! [`Provider`] trait, so the VM backend (dockur today) can change without touching commands.
 
-use std::{env, fmt, fs, path::Path, path::PathBuf};
+use std::{
+    env, fmt, fs,
+    path::{Path, PathBuf},
+};
 
 use serde::Deserialize;
 

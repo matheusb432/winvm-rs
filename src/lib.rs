@@ -4,8 +4,7 @@
 //! backend can change without touching commands. Data goes to stdout; diagnostics and the exit
 //! code are the machine signal.
 
-use std::path::PathBuf;
-use std::process::Command as ProcessCommand;
+use std::{path::PathBuf, process::Command as ProcessCommand};
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
@@ -43,7 +42,8 @@ pub enum Command {
         /// Replace existing destinations in the shared folder.
         #[arg(long)]
         force: bool,
-        /// Files or directories to copy into the shared folder; defaults to the contents of shared-vm/.
+        /// Files or directories to copy into the shared folder; defaults to the contents of
+        /// shared-vm/.
         paths: Vec<PathBuf>,
     },
     /// Bring the VM up (create or start as needed) and open its viewer to use it.
@@ -146,12 +146,13 @@ fn run_with_provider(cli: Cli, provider: &impl Provider) -> anyhow::Result<i32> 
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::provider::{ProviderError, VmStatus};
     use std::{
         cell::{Cell, RefCell},
         path::Path,
     };
+
+    use super::*;
+    use crate::provider::{ProviderError, VmStatus};
 
     #[derive(Default)]
     struct RecordingProvider {

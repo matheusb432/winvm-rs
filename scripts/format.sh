@@ -35,10 +35,10 @@ main() {
   cd "$repo"
   if [ "$check" = 1 ]; then
     taplo fmt --check
-    cargo fmt --check
+    cargo +"$(cat .rustfmt-nightly)" fmt --check
   else
     taplo fmt
-    cargo fmt
+    cargo +"$(cat .rustfmt-nightly)" fmt
   fi
 }
 

@@ -57,7 +57,7 @@ SH
     The status should be success
     The contents of file "$logfile" should equal "$(printf '%s\n' \
       'taplo fmt --check' \
-      'cargo fmt --check')"
+      "cargo +$(cat .rustfmt-nightly) fmt --check")"
   End
 
   It 'runs cargo tests before ShellSpec'

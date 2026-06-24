@@ -9,9 +9,13 @@ use std::{
 };
 
 use super::*;
-use crate::provider::dockur::docker::{CommandOutput, DockerRunner};
-use crate::provider::dockur::send::default_sources as default_send_sources;
-use crate::provider::{SendRequest, WinVersion};
+use crate::provider::{
+    SendRequest, WinVersion,
+    dockur::{
+        docker::{CommandOutput, DockerRunner},
+        send::default_sources as default_send_sources,
+    },
+};
 
 #[derive(Clone, Default)]
 struct ScriptedDocker {
