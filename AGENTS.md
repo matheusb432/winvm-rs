@@ -10,11 +10,11 @@
 
 ## Exit Codes
 
-| Code | Meaning                                    |
-| ---- | ------------------------------------------ |
-| 0    | success                                    |
-| 1    | unexpected/internal (any `Err` from `run`) |
-| 2    | usage/bad args (emitted by clap)           |
+| Code | Meaning |
+| -- | -- |
+| 0 | success |
+| 1 | unexpected/internal (any `Err` from `run`) |
+| 2 | usage/bad args (emitted by clap) |
 
 `run` returns `Ok(code)` for success codes; keep 0/1/2 stable as the tool grows.
 
