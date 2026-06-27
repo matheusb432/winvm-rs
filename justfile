@@ -1,6 +1,7 @@
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 set windows-shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
+mod md 'just/md.justfile'
 mod setup 'just/setup.justfile'
 mod winvm 'just/winvm.justfile'
 
@@ -19,21 +20,23 @@ help:
 build:
     just winvm build
 
-# Format Rust and TOML.
+# Format Rust, TOML, and Markdown in-place.
 fmt:
     just winvm fmt
+    just md fmt
 
-# Check Rust and TOML formatting without writing.
+# Check Rust, TOML, and Markdown formatting without writing (CI gate).
 fmt-check:
     just winvm fmt-check
+    just md fmt-check
 
 # Run cargo tests + the install/script ShellSpec suite.
 test *args:
-    just winvm test {{args}}
+    just winvm test {{ args }}
 
 # Run the release binary, building it first when missing.
 run *args:
-    just winvm run {{args}}
+    just winvm run {{ args }}
 
 # Install or refresh the binary on PATH (Linux; Windows via Git Bash).
 install:
@@ -41,7 +44,7 @@ install:
 
 # Remove the installed binary. Add --remove-config to also delete winvm-rs.toml/secrets.
 uninstall *args:
-    just winvm uninstall {{args}}
+    just winvm uninstall {{ args }}
 
 # Rebuild and refresh the installed binary in place.
 update:
