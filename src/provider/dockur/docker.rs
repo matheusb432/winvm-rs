@@ -56,12 +56,12 @@ struct DockerMount {
 }
 
 impl Dockur {
-    pub(super) fn docker(&self, args: Vec<String>) -> Result<CommandOutput, ProviderError> {
-        let output = self.docker_raw(&args)?;
+    pub(super) fn docker(&self, args: &[String]) -> Result<CommandOutput, ProviderError> {
+        let output = self.docker_raw(args)?;
         if output.success() {
             Ok(output)
         } else {
-            Err(ProviderError::Backend(command_failure(&args, &output)))
+            Err(ProviderError::Backend(command_failure(args, &output)))
         }
     }
 

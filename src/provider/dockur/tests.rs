@@ -3,7 +3,7 @@ use std::{
     collections::VecDeque,
     fs, io,
     net::TcpListener,
-    path::PathBuf,
+    path::{Path, PathBuf},
     rc::Rc,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -73,9 +73,9 @@ fn temp_root() -> PathBuf {
     std::env::temp_dir().join(format!("winvm-rs-test-{now}"))
 }
 
-fn config(root: PathBuf) -> VmConfig {
+fn config(root: &Path) -> VmConfig {
     let kvm = root.join("kvm");
-    fs::create_dir_all(&root).unwrap();
+    fs::create_dir_all(root).unwrap();
     fs::write(&kvm, "").unwrap();
     VmConfig {
         version: WinVersion::Ltsc,
@@ -98,7 +98,7 @@ fn config(root: PathBuf) -> VmConfig {
 #[test]
 fn create_runs_dockur_with_configured_env_and_mounts() {
     let root = temp_root();
-    let cfg = config(root.clone());
+    let cfg = config(&root);
     let docker = ScriptedDocker::default();
     docker.push(Ok(output(1, "", "No such object: wvm-test")));
     docker.push(Ok(output(0, "container-id\n", "")));
@@ -130,9 +130,7 @@ fn status_reports_not_created_when_container_is_absent() {
     let docker = ScriptedDocker::default();
     docker.push(Ok(output(1, "", "No such object: wvm-test")));
 
-    let status = Dockur::with_runner(config(root.clone()), docker)
-        .status()
-        .unwrap();
+    let status = Dockur::with_runner(config(&root), docker).status().unwrap();
 
     assert_eq!(status, VmStatus::NotCreated);
     fs::remove_dir_all(root).unwrap();
@@ -143,7 +141,7 @@ fn status_reports_running_when_container_runs_and_rdp_is_ready() {
     let root = temp_root();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let mut cfg = config(root.clone());
+    let mut cfg = config(&root);
     cfg.rdp_port = port;
     let docker = ScriptedDocker::default();
     docker.push(Ok(output(
@@ -170,7 +168,7 @@ fn up_starts_an_existing_container() {
     )));
     docker.push(Ok(output(0, "wvm-test\n", "")));
 
-    Dockur::with_runner(config(root.clone()), docker.clone())
+    Dockur::with_runner(config(&root), docker.clone())
         .up()
         .unwrap();
 
@@ -189,7 +187,7 @@ fn down_stops_an_existing_container_with_dockur_timeout() {
     )));
     docker.push(Ok(output(0, "wvm-test\n", "")));
 
-    Dockur::with_runner(config(root.clone()), docker.clone())
+    Dockur::with_runner(config(&root), docker.clone())
         .down()
         .unwrap();
 
@@ -200,7 +198,7 @@ fn down_stops_an_existing_container_with_dockur_timeout() {
 #[test]
 fn send_copies_files_to_configured_shared_root_when_no_container_exists() {
     let root = temp_root();
-    let cfg = config(root.clone());
+    let cfg = config(&root);
     let docker = ScriptedDocker::default();
     push_missing_container(&docker);
     let source = root.join("app.exe");
@@ -236,7 +234,7 @@ fn send_copies_files_to_configured_shared_root_when_no_container_exists() {
 #[test]
 fn send_uses_existing_container_shared_mount_over_configured_shared_dir() {
     let root = temp_root();
-    let cfg = config(root.clone());
+    let cfg = config(&root);
     let mounted_shared = root.join("mounted-shared");
     let docker = ScriptedDocker::default();
     docker.push(Ok(output(
@@ -303,7 +301,7 @@ fn default_send_sources_fail_when_shared_vm_folder_is_missing_or_empty() {
 #[test]
 fn send_copies_directories_recursively_to_shared_root() {
     let root = temp_root();
-    let cfg = config(root.clone());
+    let cfg = config(&root);
     let docker = ScriptedDocker::default();
     push_missing_container(&docker);
     let source = root.join("assets");
@@ -338,7 +336,7 @@ fn send_copies_directories_recursively_to_shared_root() {
 #[test]
 fn send_replaces_existing_file_destination_without_force() {
     let root = temp_root();
-    let cfg = config(root.clone());
+    let cfg = config(&root);
     let docker = ScriptedDocker::default();
     push_missing_container(&docker);
     let source = root.join("app.exe");
@@ -363,7 +361,7 @@ fn send_replaces_existing_file_destination_without_force() {
 #[test]
 fn send_still_requires_force_to_replace_existing_destination_directories() {
     let root = temp_root();
-    let cfg = config(root.clone());
+    let cfg = config(&root);
     let docker = ScriptedDocker::default();
     push_missing_container(&docker);
     let source = root.join("assets");
@@ -390,7 +388,7 @@ fn send_still_requires_force_to_replace_existing_destination_directories() {
 #[test]
 fn send_force_replaces_existing_destination_directories() {
     let root = temp_root();
-    let cfg = config(root.clone());
+    let cfg = config(&root);
     let docker = ScriptedDocker::default();
     push_missing_container(&docker);
     let source = root.join("assets");
@@ -419,7 +417,7 @@ fn test_resets_from_golden_stages_artifact_and_waits_for_guest_success() {
     let root = temp_root();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let mut cfg = config(root.clone());
+    let mut cfg = config(&root);
     cfg.rdp_port = port;
     let docker = ScriptedDocker::default();
     docker.push(Ok(output(
@@ -496,7 +494,7 @@ fn test_surfaces_guest_failure_with_captured_output() {
     let root = temp_root();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let mut cfg = config(root.clone());
+    let mut cfg = config(&root);
     cfg.rdp_port = port;
     let docker = ScriptedDocker::default();
     docker.push(Ok(output(

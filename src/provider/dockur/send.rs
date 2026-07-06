@@ -13,7 +13,7 @@ use crate::provider::{
 };
 
 impl Dockur {
-    pub(super) fn send_report(&self, request: SendRequest) -> Result<SendReport, ProviderError> {
+    pub(super) fn send_report(&self, request: &SendRequest) -> Result<SendReport, ProviderError> {
         let sources = send_core::select_sources(&request.paths, || {
             default_sources(Path::new(SendRequest::DEFAULT_SOURCE_DIR))
         })?;
@@ -22,7 +22,7 @@ impl Dockur {
             .unwrap_or_else(|| self.config.shared_dir.clone());
         let entries = sources
             .iter()
-            .map(|path| self.copy_send_source(&shared_dir, path, request.force))
+            .map(|path| Self::copy_send_source(&shared_dir, path, request.force))
             .collect::<Result<Vec<_>, _>>()?;
         let guest_root = GuestRoot::try_new("\\\\host.lan\\Data".to_owned())
             .map_err(|err| ProviderError::Transfer(format!("invalid guest root literal: {err}")))?;
@@ -33,7 +33,6 @@ impl Dockur {
     }
 
     fn copy_send_source(
-        &self,
         shared_dir: &Path,
         source: &Path,
         force: bool,

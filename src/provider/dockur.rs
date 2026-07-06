@@ -124,7 +124,7 @@ impl Dockur {
             return Err(ProviderError::NotCreated);
         };
         if state.running {
-            self.docker(vec![
+            self.docker(&[
                 "stop".to_owned(),
                 "--time".to_owned(),
                 STOP_TIMEOUT_SECS.to_owned(),
@@ -184,7 +184,7 @@ impl Provider for Dockur {
             return Err(ProviderError::AlreadyExists);
         }
         self.prepare_host_dirs()?;
-        self.docker(self.create_args())?;
+        self.docker(&self.create_args())?;
         Ok(())
     }
 
@@ -194,7 +194,7 @@ impl Provider for Dockur {
             return Err(ProviderError::NotCreated);
         };
         if !state.running {
-            self.docker(vec!["start".to_owned(), self.config.name.clone()])?;
+            self.docker(&["start".to_owned(), self.config.name.clone()])?;
         }
         Ok(())
     }
@@ -204,7 +204,7 @@ impl Provider for Dockur {
             return Err(ProviderError::NotCreated);
         };
         if state.running {
-            self.docker(vec![
+            self.docker(&[
                 "stop".to_owned(),
                 "--time".to_owned(),
                 STOP_TIMEOUT_SECS.to_owned(),
@@ -250,7 +250,7 @@ impl Provider for Dockur {
     }
 
     fn send(&self, request: SendRequest) -> Result<super::SendReport, ProviderError> {
-        self.send_report(request)
+        self.send_report(&request)
     }
 
     fn viewer_url(&self) -> Option<String> {
