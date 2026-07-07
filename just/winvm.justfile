@@ -18,9 +18,10 @@ build:
 fmt:
     bash scripts/format.sh
 
-# Check Rust and TOML formatting without writing.
+# Check Rust and TOML formatting and enforce clippy (deny-on-warnings).
 fmt-check:
     bash scripts/format.sh --check
+    cargo clippy --workspace --all-targets -- -D warnings
 
 # Run cargo tests + the install/script ShellSpec suite.
 test *args:
