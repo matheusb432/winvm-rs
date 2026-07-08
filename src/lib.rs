@@ -4,7 +4,10 @@
 //! backend can change without touching commands. Data goes to stdout; diagnostics and the exit
 //! code are the machine signal.
 
-use std::{path::PathBuf, process::Command as ProcessCommand};
+use std::{
+    path::PathBuf,
+    process::{Command as ProcessCommand, Stdio},
+};
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
@@ -65,14 +68,22 @@ struct SystemBrowser;
 
 impl Browser for SystemBrowser {
     fn open(&self, url: &str) -> anyhow::Result<()> {
-        let status = browser_command(url)
-            .status()
-            .with_context(|| format!("failed to launch a browser for {url}"))?;
-        if status.success() {
-            Ok(())
-        } else {
-            anyhow::bail!("browser launcher exited with status {status}")
-        }
+        let mut command = browser_command(url);
+        run_browser_command(&mut command, url)
+    }
+}
+
+fn run_browser_command(command: &mut ProcessCommand, url: &str) -> anyhow::Result<()> {
+    let status = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .with_context(|| format!("failed to launch a browser for {url}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        anyhow::bail!("browser launcher exited with status {status}")
     }
 }
 
@@ -347,5 +358,14 @@ mod tests {
 
         assert_eq!(*provider.calls.borrow(), ["status"]);
         assert_eq!(*browser.opened.borrow(), ["http://viewer"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn browser_launcher_accepts_noisy_successful_openers() {
+        let mut cmd = ProcessCommand::new("sh");
+        cmd.args(["-c", "printf 'Gtk warning from browser\\n' >&2"]);
+
+        run_browser_command(&mut cmd, "http://viewer").unwrap();
     }
 }

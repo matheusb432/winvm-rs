@@ -26,7 +26,7 @@
 - `WINVM_RS_KVM_PATH=/definitely/not/dev/kvm winvm-rs create` → clear KVM error, exit 1.
 - `PATH= winvm-rs status` → clear Docker-not-found error, exit 1.
 - `winvm-rs send` → copies the contents of gitignored `shared-vm/`; `winvm-rs send <path>` copies explicit files/directories into the existing container's `/shared` bind source when discoverable, falls back to `shared_dir` for offline staging, prints Desktop `Shared` guest paths, and returns exit 1 for missing sources, an absent/empty default folder, or directory/type destination collisions without `--force`.
-- `just test` → cargo tests + install ShellSpec suite green.
+- `just test` → cargo tests + setup ShellSpec suite green.
 - `just fmt-check` → taplo TOML check + pinned-nightly `cargo +"$(cat .rustfmt-nightly)" fmt --check`.
 
 ## Runtime VM Use
@@ -42,6 +42,6 @@
 ## Tooling Layout
 
 - Root `justfile` is a daily-driver forwarder. Domain recipes live under `just/`.
-- `just winvm ...` owns CLI build/test/format/run/install recipes.
+- `just winvm ...` owns CLI build/test/format/run/install recipes through the embedded `xtask` harness.
 - `just setup ...` owns repo developer setup recipes.
-- `scripts/format.sh`, `scripts/test.sh`, `scripts/run.sh`, and `scripts/setup.sh` carry the shell orchestration and are covered by `spec/scripts_spec.sh`.
+- `xtask/` carries build/test/format/run/install orchestration. `scripts/setup.sh` remains the setup/bootstrap seam and is covered by `spec/setup_spec.sh`.

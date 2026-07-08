@@ -21,12 +21,12 @@
 ## Maintenance
 
 - Setup: `just setup-all` installs/refreshes taplo + ShellSpec and recreates the Claude skill bridge. Narrow setup targets: `just setup taplo`, `just setup shellspec`, `just setup bootstrap`.
-- Build: `just build` (release binary `target/release/winvm-rs[.exe]`).
+- Build: `just build` delegates to the embedded `xtask` harness and writes `target/release/winvm-rs[.exe]`.
 - Run: `just run --help` builds if missing, then runs `target/release/winvm-rs[.exe]`.
-- Test: `just test` = `cargo test` + the ShellSpec suites (`spec/`). Run before committing.
-- Format TOML: `just fmt` / `just fmt-check` (taplo).
+- Test: `just test` = quiet `cargo test` + the setup ShellSpec suite (`spec/`). Run before committing.
+- Format: `just fmt` / `just fmt-check` run taplo, pinned-nightly rustfmt, and clippy on check.
 - Install the global shim: `just install`; refresh after a rebuild: `just update`; remove: `just uninstall`.
-- just recipes are modular: root recipes are daily-driver forwarders; `just winvm ...` owns CLI build/test/format/run/install; `just setup ...` owns developer setup. Script orchestration lives under `scripts/`, not inline in recipes.
+- just recipes are modular: root recipes are daily-driver forwarders; `just winvm ...` owns CLI build/test/format/run/install through `cargo run -p xtask -- <verb>`; `just setup ...` owns developer setup. Keep recipe bodies as thin forwarders.
 - Cross-platform: Ubuntu 24.04 (primary) + Windows 11 via Git Bash / MSYS2. **No PowerShell** — toolchain is bash + ShellSpec + cargo.
 
 ## Repo Skills
@@ -42,7 +42,7 @@ If this CLI replaces copied scripts or another implementation, archive the old s
 
 ## Rules
 
-- **Linux compatibility is a hard requirement for all tooling/code** — Ubuntu 24.04 is the primary dev host; Windows 11 via Git Bash / MSYS2 is the secondary target. justfile recipes and `scripts/` are bash/POSIX; **no PowerShell**, no hardcoded `C:\`/`USERPROFILE` paths; `install.sh`, the ShellSpec suite, and cargo tests must not assume `.exe` names or a host OS — detect with `uname` (`cli_exe_suffix`), never silently fail. Fix Windows-only assumptions on sight.
+- **Linux compatibility is a hard requirement for all tooling/code** — Ubuntu 24.04 is the primary dev host; Windows 11 via Git Bash / MSYS2 is the secondary target. justfile recipes and `scripts/` are bash/POSIX; **no PowerShell**, no hardcoded `C:\`/`USERPROFILE` paths; the xtask harness, ShellSpec suite, and cargo tests must not assume `.exe` names or a host OS. Fix Windows-only assumptions on sight.
 - **Respond in English.** Code follows Rust conventions.
 
 ## Claude Code skill bridge

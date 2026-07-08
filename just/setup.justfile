@@ -22,6 +22,6 @@ shellspec:
 bootstrap:
     bash scripts/setup.sh --bootstrap
 
-# Test setup/workflow shell scripts.
+# Test the setup shell seam.
 test:
-    shellspec spec/scripts_spec.sh
+    shellspec spec/setup_spec.sh

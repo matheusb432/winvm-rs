@@ -4,41 +4,40 @@ set working-directory := '..'
 
 # Spin up the Windows VM (create or start) and open the web viewer to use it.
 vm:
-    bash scripts/run.sh open
+    cargo run --quiet -p xtask -- run -- open
 
 # Print the winvm-rs command reference.
 help:
-    bash scripts/run.sh --help
+    cargo run --quiet -p xtask -- run -- --help
 
 # Build the release binary at target/release/winvm-rs[.exe].
 build:
-    cargo build --release
+    cargo run --quiet -p xtask -- build
 
 # Format Rust and TOML.
 fmt:
-    bash scripts/format.sh
+    cargo run --quiet -p xtask -- fmt
 
 # Check Rust and TOML formatting and enforce clippy (deny-on-warnings).
 fmt-check:
-    bash scripts/format.sh --check
-    cargo clippy --workspace --all-targets -- -D warnings
+    cargo run --quiet -p xtask -- fmt --check
 
-# Run cargo tests + the install/script ShellSpec suite.
+# Run cargo tests + the setup ShellSpec suite.
 test *args:
-    bash scripts/test.sh {{args}}
+    cargo run --quiet -p xtask -- test {{ args }}
 
 # Run the release binary, building it first when missing.
 run *args:
-    bash scripts/run.sh {{args}}
+    cargo run --quiet -p xtask -- run -- {{ args }}
 
 # Install or refresh the binary on PATH (Linux; Windows via Git Bash).
 install:
-    bash scripts/install.sh install
+    cargo run --quiet -p xtask -- install
 
 # Remove the installed binary. Add --remove-config to also delete winvm-rs.toml/secrets.
 uninstall *args:
-    bash scripts/install.sh uninstall {{args}}
+    cargo run --quiet -p xtask -- uninstall {{ args }}
 
 # Rebuild and refresh the installed binary in place.
 update:
-    bash scripts/install.sh install
+    cargo run --quiet -p xtask -- update

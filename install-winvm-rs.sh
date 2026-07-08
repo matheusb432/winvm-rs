@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Ubuntu installer: build + place winvm-rs via scripts/install.sh, then ensure ~/.local/bin on PATH.
+# Ubuntu installer: build + place winvm-rs via xtask, then ensure ~/.local/bin is on PATH.
 set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bindir="${HOME}/.local/bin"
 
-bash "$repo/scripts/install.sh" install
+cargo run --quiet --manifest-path "$repo/Cargo.toml" -p xtask -- install
 
 case ":$PATH:" in
   *":$bindir:"*) ;;

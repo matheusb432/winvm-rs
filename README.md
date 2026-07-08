@@ -10,7 +10,7 @@ Runtime use needs Docker + `/dev/kvm` on the host. The first `create` is still t
 
 ## Requirements
 
-`just`, the Rust toolchain (`cargo`), ShellSpec (for the install/script suite), and taplo (for TOML formatting). Runtime VM commands also need Docker and KVM (`/dev/kvm`). Linux-first; the binary lands in `~/.local/bin`. No PowerShell.
+`just`, the Rust toolchain (`cargo`), ShellSpec (for the setup-script suite), and taplo (for TOML formatting). Runtime VM commands also need Docker and KVM (`/dev/kvm`). Linux-first; the binary lands in `~/.local/bin`. No PowerShell.
 
 Repo setup (user-local tools + generated skill bridge):
 
@@ -22,11 +22,11 @@ just setup taplo    # taplo only
 ## Build & Install
 
 ```sh
-just build        # cargo build --release -> target/release/winvm-rs[.exe]
+just build        # xtask builds target/release/winvm-rs[.exe]
 just run --help    # build if missing, then run target/release/winvm-rs[.exe]
 just install      # idempotent: build + place on PATH (Linux; Windows via Git Bash)
 just uninstall    # remove the binary (--remove-config also deletes config; confirms)
-just test         # cargo test + ShellSpec suites
+just test         # cargo test + setup ShellSpec suite
 just fmt-check     # taplo fmt --check + pinned-nightly cargo fmt --check (.rustfmt-nightly)
 ```
 
@@ -79,6 +79,7 @@ winvm-rs open                # create-or-start the VM, then open the web viewer 
 
 - `src/` - `lib.rs` (`Cli`/`Command` clap structs + `run()` dispatch), `provider.rs` (the backend-agnostic `Provider` seam: trait + `VmStatus` / `ProviderError` / `VmConfig` / `WinVersion`), `provider/dockur.rs` (the Docker CLI dockur adapter), `main.rs` (thin entrypoint). `tests/cli.rs` (assert_cmd behavior tests).
 - `docs/adr/` - architecture decision records (ADR-0001: VM backend = dockur/windows).
-- `justfile`, `just/` - modular just recipes. Root recipes are daily-driver forwarders; `just winvm ...` owns CLI lifecycle/build/test/format/run/install, and `just setup ...` owns developer setup.
-- `scripts/` - bash/POSIX repo automation (`format.sh`, `test.sh`, `run.sh`, `setup.sh`, `install.sh`) with shared helpers in `common.sh`. `install-winvm-rs.sh` (Ubuntu PATH bootstrap).
-- `spec/` - ShellSpec suite (`.shellspec`, `spec_helper.sh`, install + workflow script specs). `taplo.toml`, `.agents/skills/` (repo-local skills only — global Rust skills are referenced in AGENTS.md, not vendored), `docs/`.
+- `justfile`, `just/` - modular just recipes. Root recipes are daily-driver forwarders; `just winvm ...` delegates CLI lifecycle/build/test/format/run/install to the embedded `xtask` crate, and `just setup ...` owns developer setup.
+- `xtask/` - embedded Rust automation harness invoked as `cargo run -p xtask -- <verb>`; it is never installed.
+- `scripts/` - the remaining bash/POSIX setup seam (`setup.sh`) with shared helpers in `common.sh`. `install-winvm-rs.sh` is the Ubuntu PATH bootstrap.
+- `spec/` - ShellSpec suite (`.shellspec`, `spec_helper.sh`, setup script spec). `taplo.toml`, `.agents/skills/` (repo-local skills only — global Rust skills are referenced in AGENTS.md, not vendored), `docs/`.

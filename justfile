@@ -30,7 +30,7 @@ fmt-check:
     just winvm fmt-check
     just md fmt-check
 
-# Run cargo tests + the install/script ShellSpec suite.
+# Run cargo tests + the setup ShellSpec suite.
 test *args:
     just winvm test {{ args }}
 
