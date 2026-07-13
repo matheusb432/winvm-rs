@@ -1,5 +1,5 @@
 # Fleet clippy tuning — synced from tooling `templates/clippy.toml` (edit there, then
-# `just repos sync-clippy`; local edits here are overwritten). One root file; Clippy discovers it
+# `tooling repos sync-clippy`; local edits here are overwritten). One root file; Clippy discovers it
 # from each crate's manifest dir. It tunes only the *configurable* lints; lint LEVELS (the
 # pedantic policy + opt-outs) live in the root Cargo.toml `[workspace.lints.clippy]`. `msrv` is
 # intentionally unset — the fleet tracks latest stable, so Clippy is free to suggest the newest
