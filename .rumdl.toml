@@ -1,0 +1,30 @@
+# rumdl profile for GitHub-rendered code repos -- synced from tooling by `tooling repos sync-markdown`.
+# Compact tables; MD046/MD049/MD050 pin fenced code blocks and asterisk emphasis.
+# `exclude` protects scaffold-template placeholders (e.g. `__crate__`), which MD050 would rewrite;
+# the glob is inert in repos without that directory. Excludes win even for explicitly passed paths.
+
+[global]
+disable = [
+  "MD001",
+  "MD013",
+  "MD024",
+  "MD025",
+  "MD033",
+  "MD036",
+  "MD040",
+  "MD041",
+]
+exclude = ["templates/rust-cli"]
+
+[MD046]
+style = "fenced"
+
+[MD049]
+style = "asterisk"
+
+[MD050]
+style = "asterisk"
+
+[MD060]
+enabled = true
+style = "compact"
