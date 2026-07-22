@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 
 #[derive(Parser)]
-#[command(name = "xtask", about = "winvm-rs repository automation")]
+#[command(name = "xtask", about = "winvm-rs repository automation", styles = clap_cargo::style::CLAP_STYLING)]
 pub(super) struct Cli {
     #[command(subcommand)]
     pub(super) command: Command,

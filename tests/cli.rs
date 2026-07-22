@@ -68,6 +68,19 @@ fn help_lists_the_lifecycle_commands() {
 }
 
 #[test]
+fn forced_color_help_uses_cargo_palette() {
+    // CLICOLOR_FORCE makes anstream emit ANSI off-TTY; "36m" pins the cargo-style
+    // cyan literals (clap-cargo CLAP_STYLING), not just any coloring.
+    winvm()
+        .arg("--help")
+        .env("CLICOLOR_FORCE", "1")
+        .assert()
+        .success()
+        .stdout(contains("\u{1b}["))
+        .stdout(contains("36m"));
+}
+
+#[test]
 fn unknown_command_is_a_usage_error() {
     winvm().arg("bogus").assert().failure().code(2);
 }

@@ -18,7 +18,7 @@ pub mod provider;
 
 /// winvm-rs — spin up a lean Windows 11 test VM from Linux.
 #[derive(Parser)]
-#[command(name = "winvm-rs", version, about, long_about = None, arg_required_else_help = true)]
+#[command(name = "winvm-rs", version, about, long_about = None, arg_required_else_help = true, styles = clap_cargo::style::CLAP_STYLING)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
