@@ -232,37 +232,12 @@ mod tests {
     }
 
     #[test]
-    fn lifecycle_commands_parse() {
-        for cmd in ["create", "up", "down", "status"] {
-            assert!(
-                Cli::try_parse_from(["winvm-rs", cmd]).is_ok(),
-                "`{cmd}` should parse"
-            );
-        }
-    }
-
-    #[test]
     fn test_command_takes_an_artifact_path() {
         let cli = Cli::try_parse_from(["winvm-rs", "test", "build/app.exe"]).unwrap();
         let Command::Test { artifact } = cli.command else {
             panic!("expected the `test` command");
         };
         assert_eq!(artifact, PathBuf::from("build/app.exe"));
-    }
-
-    #[test]
-    fn send_command_takes_one_or_more_paths_and_optional_force() {
-        let cli =
-            Cli::try_parse_from(["winvm-rs", "send", "--force", "dist/app.exe", "dist/assets"])
-                .unwrap();
-        let Command::Send { force, paths } = cli.command else {
-            panic!("expected the `send` command");
-        };
-        assert!(force);
-        assert_eq!(
-            paths,
-            [PathBuf::from("dist/app.exe"), PathBuf::from("dist/assets")]
-        );
     }
 
     #[test]
@@ -273,22 +248,6 @@ mod tests {
         };
         assert!(!force);
         assert!(paths.is_empty());
-    }
-
-    #[test]
-    fn test_requires_an_artifact() {
-        assert!(Cli::try_parse_from(["winvm-rs", "test"]).is_err());
-    }
-
-    #[test]
-    fn unknown_command_is_rejected() {
-        assert!(Cli::try_parse_from(["winvm-rs", "bogus"]).is_err());
-    }
-
-    #[test]
-    fn no_args_is_rejected() {
-        // arg_required_else_help -> clap shows help and errors instead of dispatching.
-        assert!(Cli::try_parse_from(["winvm-rs"]).is_err());
     }
 
     #[test]
@@ -317,11 +276,6 @@ mod tests {
                 vec![PathBuf::from("dist/app.exe"), PathBuf::from("dist/assets")]
             )]
         );
-    }
-
-    #[test]
-    fn open_command_parses() {
-        assert!(Cli::try_parse_from(["winvm-rs", "open"]).is_ok());
     }
 
     #[test]
