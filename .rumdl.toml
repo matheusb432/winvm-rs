@@ -1,8 +1,3 @@
-# rumdl profile for GitHub-rendered code repos -- synced from tooling by `tooling repos sync-markdown`.
-# Compact tables; MD046/MD049/MD050 pin fenced code blocks and asterisk emphasis.
-# `exclude` protects scaffold-template placeholders (e.g. `__crate__`), which MD050 would rewrite;
-# the glob is inert in repos without that directory. Excludes win even for explicitly passed paths.
-
 [global]
 disable = [
   "MD001",
