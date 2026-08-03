@@ -1,4 +1,4 @@
-# Markdown formatting (rumdl) — synced from tooling by `tooling repos sync-markdown`.
+# Markdown formatting (rumdl) — synced from tooling by `tooling projects sync-markdown`.
 # rumdl's walker honors .gitignore and the `.rumdl.toml` excludes (excludes win even for
 # explicitly passed paths), so vendored/build Markdown is never touched.
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
