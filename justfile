@@ -30,7 +30,7 @@ fmt-check:
     just winvm fmt-check
     just md fmt-check
 
-# Run cargo tests + the setup ShellSpec suite.
+# Run tests, or use `just test coverage`; coverage defaults to quiet and forwards cargo-llvm-cov arguments.
 test *args:
     just winvm test {{ args }}
 

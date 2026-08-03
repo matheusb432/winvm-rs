@@ -1,4 +1,4 @@
-use clap::{Parser, Subcommand};
+use clap::{Args, Parser, Subcommand};
 
 #[derive(Parser)]
 #[command(name = "xtask", about = "winvm-rs repository automation", styles = clap_cargo::style::CLAP_STYLING)]
@@ -18,14 +18,7 @@ pub(super) enum Command {
         check: bool,
     },
     /// Run cargo tests and the remaining `ShellSpec` setup suite.
-    Test {
-        /// Stream full cargo test output instead of the quiet default.
-        #[arg(long)]
-        verbose: bool,
-        /// Extra arguments forwarded to cargo test after the default flags.
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        cargo_args: Vec<String>,
-    },
+    Test(TestArguments),
     /// Build the release binary if missing, then run it with forwarded arguments.
     Run {
         /// Arguments forwarded to winvm-rs. Use `--` before winvm-rs flags.
@@ -45,4 +38,31 @@ pub(super) enum Command {
     },
     /// Rebuild and refresh the installed binary in place.
     Update,
+}
+
+#[derive(Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub(super) struct TestArguments {
+    #[command(subcommand)]
+    pub(super) command: Option<TestCommand>,
+    /// Stream full cargo test output instead of the quiet default.
+    #[arg(long)]
+    pub(super) verbose: bool,
+    /// Extra arguments forwarded to cargo test after the default flags.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub(super) cargo_args: Vec<String>,
+}
+
+#[derive(Subcommand)]
+pub(super) enum TestCommand {
+    /// Collect workspace test coverage with cargo-llvm-cov.
+    Coverage(TestCoverageArguments),
+}
+
+#[derive(Args)]
+#[command(disable_help_flag = true)]
+pub(super) struct TestCoverageArguments {
+    /// Extra cargo-llvm-cov arguments; output defaults to --quiet when unspecified.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub(super) arguments_extra: Vec<String>,
 }

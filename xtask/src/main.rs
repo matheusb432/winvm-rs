@@ -30,11 +30,8 @@ fn dispatch(cli: &cli::Cli) -> Result<i32> {
             fmt::run(*check)?;
             Ok(0)
         }
-        cli::Command::Test {
-            verbose,
-            cargo_args,
-        } => {
-            testing::run(*verbose, cargo_args)?;
+        cli::Command::Test(arguments) => {
+            testing::run(arguments)?;
             Ok(0)
         }
         cli::Command::Run { args } => run::run_release(args),

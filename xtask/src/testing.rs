@@ -2,17 +2,75 @@ use std::process::Command;
 
 use anyhow::Result;
 
-use crate::proc;
+use crate::{
+    cli::{TestArguments, TestCommand},
+    proc,
+};
 
-pub(super) fn run(verbose: bool, cargo_args: &[String]) -> Result<()> {
+pub(super) fn run(arguments: &TestArguments) -> Result<()> {
+    if let Some(TestCommand::Coverage(coverage)) = &arguments.command {
+        return run_coverage(&coverage.arguments_extra);
+    }
+
     let mut cargo = Command::new("cargo");
     cargo.arg("test");
-    if !verbose && cargo_args.is_empty() {
+    if !arguments.verbose && arguments.cargo_args.is_empty() {
         cargo.arg("--quiet");
     }
-    cargo.args(cargo_args);
+    cargo.args(&arguments.cargo_args);
     proc::run("cargo test", &mut cargo)?;
 
     let mut shellspec = Command::new("shellspec");
     proc::run("shellspec", &mut shellspec)
+}
+
+fn run_coverage(arguments_extra: &[String]) -> Result<()> {
+    let mut cargo = Command::new("cargo");
+    cargo.args(coverage_arguments(arguments_extra));
+    proc::run("test coverage", &mut cargo)
+}
+
+fn coverage_arguments(arguments_extra: &[String]) -> Vec<String> {
+    let mut arguments = vec!["llvm-cov".to_string(), "--workspace".to_string()];
+    if !coverage_output_is_explicit(arguments_extra) {
+        arguments.push("--quiet".to_string());
+    }
+    arguments.extend(arguments_extra.iter().cloned());
+    arguments
+}
+
+fn coverage_output_is_explicit(arguments: &[String]) -> bool {
+    arguments
+        .iter()
+        .take_while(|argument| argument.as_str() != "--")
+        .any(|argument| {
+            matches!(argument.as_str(), "--quiet" | "--verbose")
+                || argument.strip_prefix('-').is_some_and(|flags| {
+                    !flags.is_empty() && flags.bytes().all(|flag| matches!(flag, b'q' | b'v'))
+                })
+        })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_coverage_defaults_to_quiet_and_forwards_arguments() {
+        assert_eq!(
+            coverage_arguments(&["--show-missing-lines".to_string()]),
+            ["llvm-cov", "--workspace", "--quiet", "--show-missing-lines"]
+        );
+    }
+
+    #[test]
+    fn test_coverage_preserves_explicit_output_options_before_test_arguments() {
+        for option in ["-q", "-v", "-vv", "--quiet", "--verbose"] {
+            assert!(coverage_output_is_explicit(&[option.to_string()]));
+        }
+        assert!(!coverage_output_is_explicit(&[
+            "--".to_string(),
+            "--verbose".to_string(),
+        ]));
+    }
 }

@@ -22,7 +22,7 @@ fmt:
 fmt-check:
     cargo run --quiet -p xtask -- fmt --check
 
-# Run cargo tests + the setup ShellSpec suite.
+# Run tests, or collect quiet Rust coverage while forwarding cargo-llvm-cov arguments.
 test *args:
     cargo run --quiet -p xtask -- test {{ args }}
 
