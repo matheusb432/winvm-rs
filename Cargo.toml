@@ -36,8 +36,6 @@ workspace = true
 
 [profile.release]
 strip = true
-
-# Avoid tweaking, prefer fixing the lints.
 [workspace.lints.clippy]
 all = { level = "warn", priority = -2 }
 pedantic = { level = "warn", priority = -2 }
