@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 //! Behavior tests: run the built binary and assert stdout / stderr / exit codes (`assert_cmd`).
 //! Exit-code contract (AGENTS.md): 0 success, 1 internal error, 2 usage/bad args (clap).
 
