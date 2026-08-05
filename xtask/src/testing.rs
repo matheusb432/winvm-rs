@@ -27,7 +27,13 @@ pub(super) fn run(arguments: &TestArguments) -> Result<()> {
 fn run_coverage(arguments_extra: &[String]) -> Result<()> {
     let mut cargo = Command::new("cargo");
     cargo.args(coverage_arguments(arguments_extra));
-    proc::run("test coverage", &mut cargo)
+    proc::run("test coverage", &mut cargo)?;
+    if coverage_cleanup_is_required(arguments_extra) {
+        let mut cargo = Command::new("cargo");
+        cargo.args(["clean", "--target-dir", "target/llvm-cov-target"]);
+        proc::run("clean coverage artifacts", &mut cargo)?;
+    }
+    Ok(())
 }
 
 fn coverage_arguments(arguments_extra: &[String]) -> Vec<String> {
@@ -37,6 +43,13 @@ fn coverage_arguments(arguments_extra: &[String]) -> Vec<String> {
     }
     arguments.extend(arguments_extra.iter().cloned());
     arguments
+}
+
+fn coverage_cleanup_is_required(arguments: &[String]) -> bool {
+    !arguments
+        .iter()
+        .take_while(|argument| argument.as_str() != "--")
+        .any(|argument| matches!(argument.as_str(), "-h" | "--help" | "--no-report"))
 }
 
 fn coverage_output_is_explicit(arguments: &[String]) -> bool {
@@ -71,6 +84,16 @@ mod tests {
         assert!(!coverage_output_is_explicit(&[
             "--".to_string(),
             "--verbose".to_string(),
+        ]));
+    }
+
+    #[test]
+    fn test_coverage_cleanup_requires_a_generated_report() {
+        assert!(!coverage_cleanup_is_required(&["--help".to_string()]));
+        assert!(!coverage_cleanup_is_required(&["--no-report".to_string()]));
+        assert!(coverage_cleanup_is_required(&[
+            "--".to_string(),
+            "--help".to_string(),
         ]));
     }
 }
