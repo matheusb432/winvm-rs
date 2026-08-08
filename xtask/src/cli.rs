@@ -11,6 +11,8 @@ pub(super) struct Cli {
 pub(super) enum Command {
     /// Build the release binary at target/release/winvm-rs[.exe].
     Build,
+    /// Run all read-only formatting, lint, and architecture checks.
+    Check,
     /// Format Rust and TOML; --check also runs clippy -D warnings.
     Fmt {
         /// Check formatting and clippy without writing changes.

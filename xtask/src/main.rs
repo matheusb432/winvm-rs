@@ -3,6 +3,7 @@
 use anyhow::Result;
 use clap::Parser;
 
+mod architecture;
 mod cli;
 mod fmt;
 mod install;
@@ -24,6 +25,11 @@ fn dispatch(cli: &cli::Cli) -> Result<i32> {
     match &cli.command {
         cli::Command::Build => {
             run::build_release()?;
+            Ok(0)
+        }
+        cli::Command::Check => {
+            fmt::run(true)?;
+            architecture::run()?;
             Ok(0)
         }
         cli::Command::Fmt { check } => {

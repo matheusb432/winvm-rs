@@ -1,47 +1,51 @@
-# winvm-rs — setup and verify
+# Setup and verify winvm-rs
 
 ## Build
 
-- `just build` → `target/release/winvm-rs[.exe]`.
-- Toolchain: stable (see `rust-toolchain.toml`). HTTP client is `ureq` (rustls-backed) — no system OpenSSL needed on Ubuntu.
+- `just build` writes `target/release/winvm-rs[.exe]`.
+- `just run --help` builds the release binary when needed and runs it.
+- The pinned Rust toolchain is declared in `rust-toolchain.toml`.
 
 ## Setup
 
-- `just setup-all` installs repo developer tools (taplo + ShellSpec) and refreshes `.claude/skills -> .agents/skills`.
-- `just setup taplo` installs taplo only (`cargo install taplo-cli --locked`).
-- `just setup shellspec` installs ShellSpec only.
+- `just setup-all` installs taplo and ShellSpec and refreshes `.claude/skills`.
+- `just setup taplo` installs only taplo.
+- `just setup shellspec` installs only ShellSpec.
+- `just bootstrap` refreshes the generated skill bridge.
 
 ## Install
 
-- Ubuntu 24.04 (primary): `./install-winvm-rs.sh`, or `just install`.
-- Windows 11 (via Git Bash / MSYS2): `just install`.
-- Idempotent: re-running install with an unchanged binary is a no-op.
-- Override the target dir with `WINVM_RS_BINDIR` (default `~/.local/bin`).
-- Uninstall: `just uninstall` (add `--remove-config` to also delete winvm-rs.toml/secrets — confirms; `--force` to skip the prompt).
+- On Ubuntu 24.04, run `./install-winvm-rs.sh` or `just install`.
+- On Windows 11 through Git Bash or MSYS2, run `just install`.
+- `WINVM_RS_BINDIR` overrides the default `~/.local/bin` destination.
+- `just update` rebuilds and refreshes an installed executable.
+- `just uninstall` removes the executable. Add `--remove-config` to request config deletion and `--force` to skip confirmation.
 
-## Verify
+## Verification
 
-- `winvm-rs --version` → `winvm-rs 0.1.0`, exit 0.
-- `winvm-rs bogus` → unknown-command message, exit 2.
-- `WINVM_RS_KVM_PATH=/definitely/not/dev/kvm winvm-rs create` → clear KVM error, exit 1.
-- `PATH= winvm-rs status` → clear Docker-not-found error, exit 1.
-- `winvm-rs send` → copies the contents of gitignored `shared-vm/`; `winvm-rs send <path>` copies explicit files/directories into the existing container's `/shared` bind source when discoverable, falls back to `shared_dir` for offline staging, prints Desktop `Shared` guest paths, and returns exit 1 for missing sources, an absent/empty default folder, or directory/type destination collisions without `--force`.
-- `just test` → cargo tests + setup ShellSpec suite green.
-- `just fmt-check` → taplo TOML check + pinned-nightly `cargo +"$(cat .rustfmt-nightly)" fmt --check`.
+- `winvm-rs --version` exits 0.
+- `winvm-rs bogus` exits 2 through clap validation.
+- `WINVM_RS_KVM_PATH=/definitely/not/dev/kvm winvm-rs create` exits 1 with a KVM diagnostic.
+- `PATH= winvm-rs status` exits 1 with a Docker-not-found diagnostic.
+- `winvm-rs send` copies `shared-vm/` contents without requiring Docker.
+- `winvm-rs send <path>` copies explicit files or directories and reports guest paths.
+- `just test` runs workspace tests and the setup ShellSpec suite.
+- `just fmt-check` checks TOML, Rust, Markdown, and Clippy.
+- `just check` also validates application, infrastructure, and process-root dependency direction from locked Cargo metadata.
 
-## Runtime VM Use
+## Runtime behavior
 
-- Host requirements: Docker on `PATH`, a working Docker daemon, and `/dev/kvm`.
-- `winvm-rs create` runs `dockurr/windows` with `VERSION`, `RAM_SIZE`, `CPU_CORES`, and `DISK_SIZE` mapped from `VmConfig`.
-- Config precedence: `WINVM_RS_*` environment variables → `winvm-rs.toml` → lean defaults.
-- State defaults to `.winvm-rs/`: `/storage`, `/shared`, `/oem`, and the golden storage copy.
-- `winvm-rs test <artifact>` requires an existing VM. It stops the container, seeds or restores the golden storage copy, starts the VM, waits for RDP readiness, stages the artifact under `/shared`, and waits for the guest runner to write `exit-code.txt`.
-- `winvm-rs send [--force] [paths]...` is passive: with no paths it copies the contents of gitignored `shared-vm/`; with paths it copies those explicit files/directories. It targets Docker's existing `/shared` bind source when the VM container is present, otherwise the configured shared root for offline staging. It does not start the VM, reset golden storage, or write guest runner files. Existing regular files are refreshed in place; replacing directories or changing a destination's file/directory type requires `--force`. In Windows, the files appear under Desktop `Shared` / `\\host.lan\Data`.
-- `winvm-rs open` (or `just vm`) is the one-command end-user bring-up: it creates or starts the VM as needed (leaving a running one alone) and opens dockur's web viewer (`http://localhost:<web_port>`) in the host browser via `xdg-open` (Linux) / `start` (Git Bash).
+`create` maps validated configuration to dockur's `VERSION`, `RAM_SIZE`, `CPU_CORES`, `DISK_SIZE`, ports, devices, and bind mounts. Configuration precedence is `WINVM_RS_*`, `winvm-rs.toml`, then defaults. Numeric values must be non-zero. Relative paths resolve against the process working directory. State paths cannot target a filesystem root, contain parent-directory components, or overlap one another.
 
-## Tooling Layout
+`test <artifact>` requires an existing VM. It stops the container, seeds or restores golden storage, starts the VM, waits for RDP readiness, stages the artifact under `/shared`, and waits for the OEM guest runner to write `exit-code.txt`.
 
-- Root `justfile` is a daily-driver forwarder. Domain recipes live under `just/`.
-- `just winvm ...` owns CLI build/test/format/run/install recipes through the embedded `xtask` harness.
-- `just setup ...` owns repo developer setup recipes.
-- `xtask/` carries build/test/format/run/install orchestration. `scripts/setup.sh` remains the setup/bootstrap seam and is covered by `spec/setup_spec.sh`.
+`send [--force] [paths]...` is passive. It discovers the existing container's `/shared` source when possible and otherwise uses the configured shared directory. Existing files refresh in place; replacing directories or changing destination type requires `--force`.
+
+`open` creates or starts the VM as needed and opens the dockur web viewer through the host platform launcher.
+
+## Tooling layout
+
+- Root Just recipes are daily-driver forwarders.
+- `just/winvm.justfile` delegates Rust automation to `xtask`.
+- `just/setup.justfile` owns the portable setup shell seam.
+- `xtask` owns build, formatting, lint, architecture, tests, run, and install orchestration.

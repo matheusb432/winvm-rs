@@ -13,15 +13,23 @@ pub(super) fn run(arguments: &TestArguments) -> Result<()> {
     }
 
     let mut cargo = Command::new("cargo");
-    cargo.arg("test");
-    if !arguments.verbose && arguments.cargo_args.is_empty() {
-        cargo.arg("--quiet");
-    }
-    cargo.args(&arguments.cargo_args);
+    cargo.args(cargo_test_arguments(
+        arguments.verbose,
+        &arguments.cargo_args,
+    ));
     proc::run("cargo test", &mut cargo)?;
 
     let mut shellspec = Command::new("shellspec");
     proc::run("shellspec", &mut shellspec)
+}
+
+fn cargo_test_arguments(verbose: bool, arguments_extra: &[String]) -> Vec<String> {
+    let mut arguments = vec!["test".to_string(), "--workspace".to_string()];
+    if !verbose && arguments_extra.is_empty() {
+        arguments.push("--quiet".to_string());
+    }
+    arguments.extend(arguments_extra.iter().cloned());
+    arguments
 }
 
 fn run_coverage(arguments_extra: &[String]) -> Result<()> {
@@ -67,6 +75,18 @@ fn coverage_output_is_explicit(arguments: &[String]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_tests_cover_the_workspace_and_default_to_quiet() {
+        assert_eq!(
+            cargo_test_arguments(false, &[]),
+            ["test", "--workspace", "--quiet"]
+        );
+        assert_eq!(
+            cargo_test_arguments(true, &["release_sequence".to_string()]),
+            ["test", "--workspace", "release_sequence"]
+        );
+    }
 
     #[test]
     fn test_coverage_defaults_to_quiet_and_forwards_arguments() {

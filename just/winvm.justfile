@@ -22,6 +22,10 @@ fmt:
 fmt-check:
     cargo run --quiet -p xtask -- fmt --check
 
+# Run formatting, lint, and architecture checks.
+check:
+    cargo run --quiet -p xtask -- check
+
 # Run tests, or collect quiet Rust coverage while forwarding cargo-llvm-cov arguments.
 test *args:
     cargo run --quiet -p xtask -- test {{ args }}

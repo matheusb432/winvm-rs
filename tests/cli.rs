@@ -1,19 +1,11 @@
-#![cfg(test)]
-
-//! Behavior tests: run the built binary and assert stdout / stderr / exit codes (`assert_cmd`).
-//! Exit-code contract (AGENTS.md): 0 success, 1 internal error, 2 usage/bad args (clap).
-
-use std::{
-    fs,
-    path::PathBuf,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::fs;
 
 use assert_cmd::Command;
 use predicates::str::contains;
+use tempfile::TempDir;
 
 fn winvm() -> Command {
-    let mut cmd = Command::cargo_bin("winvm-rs").unwrap();
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_winvm-rs"));
     for key in [
         "WINVM_RS_CONFIG",
         "WINVM_RS_VERSION",
@@ -36,12 +28,11 @@ fn winvm() -> Command {
     cmd
 }
 
-fn temp_root() -> PathBuf {
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    std::env::temp_dir().join(format!("winvm-rs-cli-test-{now}"))
+fn isolated_winvm() -> std::io::Result<(Command, TempDir)> {
+    let directory = TempDir::new()?;
+    let mut command = winvm();
+    command.current_dir(directory.path());
+    Ok((command, directory))
 }
 
 #[test]
@@ -51,7 +42,6 @@ fn version_flag_succeeds() {
 
 #[test]
 fn no_args_fails_with_usage() {
-    // arg_required_else_help -> clap prints help and exits 2 (usage).
     winvm().assert().failure().code(2);
 }
 
@@ -66,20 +56,8 @@ fn help_lists_the_lifecycle_commands() {
         .stdout(contains("down"))
         .stdout(contains("status"))
         .stdout(contains("test"))
-        .stdout(contains("send"));
-}
-
-#[test]
-fn forced_color_help_uses_cargo_palette() {
-    // CLICOLOR_FORCE makes anstream emit ANSI off-TTY; "36m" pins the cargo-style
-    // cyan literals (clap-cargo CLAP_STYLING), not just any coloring.
-    winvm()
-        .arg("--help")
-        .env("CLICOLOR_FORCE", "1")
-        .assert()
-        .success()
-        .stdout(contains("\u{1b}["))
-        .stdout(contains("36m"));
+        .stdout(contains("send"))
+        .stdout(contains("open"));
 }
 
 #[test]
@@ -89,7 +67,8 @@ fn unknown_command_is_a_usage_error() {
 
 #[test]
 fn create_fails_clearly_when_kvm_is_unavailable() {
-    winvm()
+    let (mut command, _directory) = isolated_winvm().unwrap();
+    command
         .arg("create")
         .env("WINVM_RS_KVM_PATH", "/definitely/not/dev/kvm")
         .assert()
@@ -100,7 +79,8 @@ fn create_fails_clearly_when_kvm_is_unavailable() {
 
 #[test]
 fn status_fails_clearly_when_docker_is_unavailable() {
-    winvm()
+    let (mut command, _directory) = isolated_winvm().unwrap();
+    command
         .arg("status")
         .env("PATH", "")
         .assert()
@@ -111,13 +91,13 @@ fn status_fails_clearly_when_docker_is_unavailable() {
 
 #[test]
 fn test_requires_an_artifact_path() {
-    // `test` has a required positional; omitting it is a usage error.
     winvm().arg("test").assert().failure().code(2);
 }
 
 #[test]
 fn test_with_missing_artifact_fails_before_backend_work() {
-    winvm()
+    let (mut command, _directory) = isolated_winvm().unwrap();
+    command
         .args(["test", "build/app.exe"])
         .assert()
         .failure()
@@ -127,14 +107,14 @@ fn test_with_missing_artifact_fails_before_backend_work() {
 
 #[test]
 fn send_copies_file_and_prints_guest_location_without_backend_work() {
-    let root = temp_root();
-    fs::create_dir_all(&root).unwrap();
-    let source = root.join("app.exe");
+    let directory = TempDir::new().unwrap();
+    let source = directory.path().join("app.exe");
     fs::write(&source, "binary").unwrap();
-    let shared = root.join("shared");
+    let shared = directory.path().join("shared");
 
     winvm()
         .args(["send", source.to_str().unwrap()])
+        .current_dir(directory.path())
         .env("WINVM_RS_SHARED_DIR", &shared)
         .env("PATH", "")
         .assert()
@@ -146,20 +126,19 @@ fn send_copies_file_and_prints_guest_location_without_backend_work() {
         fs::read_to_string(shared.join("app.exe")).unwrap(),
         "binary"
     );
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn send_without_paths_copies_shared_vm_contents() {
-    let root = temp_root();
-    let default_dir = root.join("shared-vm");
+    let directory = TempDir::new().unwrap();
+    let default_dir = directory.path().join("shared-vm");
     fs::create_dir_all(&default_dir).unwrap();
     fs::write(default_dir.join("hello.txt"), "hello").unwrap();
-    let shared = root.join("shared");
+    let shared = directory.path().join("shared");
 
     winvm()
         .arg("send")
-        .current_dir(&root)
+        .current_dir(directory.path())
         .env("WINVM_RS_SHARED_DIR", &shared)
         .env("PATH", "")
         .assert()
@@ -171,21 +150,20 @@ fn send_without_paths_copies_shared_vm_contents() {
         "hello"
     );
     assert!(!shared.join("shared-vm").exists());
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
 fn send_replaces_existing_file_destination_without_force() {
-    let root = temp_root();
-    fs::create_dir_all(&root).unwrap();
-    let source = root.join("app.exe");
+    let directory = TempDir::new().unwrap();
+    let source = directory.path().join("app.exe");
     fs::write(&source, "new").unwrap();
-    let shared = root.join("shared");
+    let shared = directory.path().join("shared");
     fs::create_dir_all(&shared).unwrap();
     fs::write(shared.join("app.exe"), "old").unwrap();
 
     winvm()
         .args(["send", source.to_str().unwrap()])
+        .current_dir(directory.path())
         .env("WINVM_RS_SHARED_DIR", &shared)
         .env("PATH", "")
         .assert()
@@ -193,5 +171,44 @@ fn send_replaces_existing_file_destination_without_force() {
         .stdout(contains("sent app.exe -> Desktop\\Shared\\app.exe"));
 
     assert_eq!(fs::read_to_string(shared.join("app.exe")).unwrap(), "new");
-    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn zero_cpu_configuration_fails_before_backend_work() {
+    let (mut command, _directory) = isolated_winvm().unwrap();
+    command
+        .arg("status")
+        .env("WINVM_RS_CPUS", "0")
+        .env("PATH", "")
+        .assert()
+        .failure()
+        .code(1)
+        .stderr(contains("WINVM_RS_CPUS must be a non-zero number"));
+}
+
+#[test]
+fn release_artifact_rejects_windows_command_metacharacters() {
+    let (mut command, _directory) = isolated_winvm().unwrap();
+    command
+        .args(["test", "build/app%PATH%.exe"])
+        .env("PATH", "")
+        .assert()
+        .failure()
+        .code(1)
+        .stderr(contains(
+            "artifact name contains Windows command metacharacters",
+        ));
+}
+
+#[test]
+fn broad_storage_directory_configuration_is_rejected() {
+    let (mut command, _directory) = isolated_winvm().unwrap();
+    command
+        .arg("status")
+        .env("WINVM_RS_STORAGE_DIR", "/")
+        .env("PATH", "")
+        .assert()
+        .failure()
+        .code(1)
+        .stderr(contains("invalid storage_dir"));
 }

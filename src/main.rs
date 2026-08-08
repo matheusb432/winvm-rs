@@ -1,12 +1,71 @@
-use clap::Parser;
-use winvm_rs::{Cli, run};
+mod browser;
+mod cli;
 
-fn main() {
+use std::process::ExitCode;
+
+use anyhow::Result;
+use browser::SystemViewer;
+use clap::Parser;
+use cli::{Cli, Command};
+use winvm_application::vm::{
+    VmStatus, create_vm, get_vm_status, open_vm,
+    send_files::{self, ExistingDestinationPolicy, SendFiles},
+    start_vm, stop_vm,
+    test_release::{self, TestRelease},
+};
+use winvm_infra::dockur::{Dockur, DockurConfig};
+
+fn main() -> ExitCode {
     match run(Cli::parse()) {
-        Ok(code) => std::process::exit(code),
-        Err(e) => {
-            eprintln!("Error: {e:#}");
-            std::process::exit(1);
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Error: {error:#}");
+            ExitCode::FAILURE
         }
+    }
+}
+
+fn run(cli: Cli) -> Result<()> {
+    match cli.command {
+        Command::Create => create_vm::execute(&configured_vm()?)?,
+        Command::Up => start_vm::execute(&configured_vm()?)?,
+        Command::Down => stop_vm::execute(&configured_vm()?)?,
+        Command::Status => println!(
+            "{}",
+            status_label(get_vm_status::execute(&configured_vm()?)?)
+        ),
+        Command::Test { artifact } => {
+            let request = TestRelease::try_new(artifact)?;
+            test_release::execute(request, &configured_vm()?)?;
+        }
+        Command::Send { force, paths } => {
+            let destination_policy = if force {
+                ExistingDestinationPolicy::Replace
+            } else {
+                ExistingDestinationPolicy::RefreshFiles
+            };
+            let request = SendFiles::try_from_paths(paths, destination_policy)?;
+            let result = send_files::execute(request, &configured_vm()?)?;
+            for entry in result.entries() {
+                println!("sent {} -> {}", entry.name(), entry.guest_destination());
+            }
+            println!("guest root: {}", send_files::SendFilesOk::guest_root());
+        }
+        Command::Open => open_vm::execute(&configured_vm()?, &SystemViewer)?,
+    }
+    Ok(())
+}
+
+fn configured_vm() -> Result<Dockur> {
+    Ok(Dockur::new(DockurConfig::resolve()?))
+}
+
+const fn status_label(status: VmStatus) -> &'static str {
+    match status {
+        VmStatus::NotCreated => "not created",
+        VmStatus::Provisioning => "provisioning",
+        VmStatus::Stopped => "stopped",
+        VmStatus::Running => "running",
+        VmStatus::Unknown => "unknown",
     }
 }

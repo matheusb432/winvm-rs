@@ -30,6 +30,11 @@ fmt-check:
     just winvm fmt-check
     just md fmt-check
 
+# Run all read-only Rust architecture, lint, and formatting checks.
+check:
+    just winvm check
+    just md fmt-check
+
 # Run tests, or use `just test coverage`; coverage defaults to quiet and forwards cargo-llvm-cov arguments.
 test *args:
     just winvm test {{ args }}

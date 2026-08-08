@@ -1,0 +1,11 @@
+[package]
+name = "winvm-application"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+thiserror = "2"
+
+[lints]
+workspace = true

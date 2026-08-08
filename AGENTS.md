@@ -1,12 +1,13 @@
 # winvm-rs
 
-`winvm-rs` is a standalone Rust CLI: a thin wrapper that spins up a lean Windows 11 VM from Linux for testing release builds of desktop apps (e.g. wne). The VM backend is **dockur/windows** (Docker + KVM, Win11 LTSC; ADR-0001); `src/` exposes the VM lifecycle/send surface (`create`/`up`/`down`/`status`/`test`/`send`/`open`) over a backend-agnostic `Provider` seam; the dockur adapter drives Docker CLI lifecycle, host-side golden storage reset, `/shared` artifact staging, and passive shared-folder sends.
+`winvm-rs` is a standalone Rust CLI: a thin wrapper that spins up a lean Windows 11 VM from Linux for testing release builds of desktop apps (e.g. wne). The VM backend is **dockur/windows** (Docker + KVM, Win11 LTSC; ADR-0001). The process root exposes `create`/`up`/`down`/`status`/`test`/`send`/`open`, request-named application operations own those use cases, and the dockur infrastructure adapter drives Docker, host-side golden storage reset, `/shared` artifact staging, and passive shared-folder sends.
 
 ## Architecture
 
-- Built on **clap-derive** (ADR-0002): the `Cli`/`Command` structs in `src/lib.rs` are the single source of truth for `--help`/`--version`/validation — no hand-curated help.
-- `src/lib.rs` - `Cli` (clap `Parser`) + `Command` (clap `Subcommand`, the VM lifecycle/send surface) + `run(cli) -> anyhow::Result<i32>` dispatching through the `Provider` seam. `src/main.rs` parses argv and maps the result to a `process::exit` code.
-- `src/provider.rs` - the backend-agnostic `Provider` trait + `VmStatus` / `ProviderError` / `VmConfig` / `WinVersion` (ADR-0001). `src/provider/dockur.rs` - the dockur/windows adapter (Docker CLI lifecycle + `/oem` guest runner + `/shared` artifact handoff and passive file sends).
+- `src/cli.rs` is the single clap-derive source for help, version, and validation. `src/main.rs` is the process root: it resolves concrete infrastructure, calls one application operation per command, renders output, and maps failures to exit code 1. `src/browser.rs` is the host-viewer adapter.
+- `crates/winvm-application/src/vm/` owns request-named operations, typed requests/results/errors, VM status vocabulary, and the `open` lifecycle decision. It has no infrastructure or process-root dependencies.
+- `crates/winvm-infra/src/dockur/` owns configuration resolution, Docker CLI protocol, host filesystem effects, the OEM guest runner, release-test execution, and shared-folder transfer.
+- `xtask/src/architecture.rs` enforces package dependency direction from locked Cargo metadata: application cannot depend on infrastructure or process roots, and infrastructure cannot depend on the process root.
 
 ## Exit Codes
 
@@ -24,7 +25,7 @@
 - Build: `just build` delegates to the embedded `xtask` harness and writes `target/release/winvm-rs[.exe]`.
 - Run: `just run --help` builds if missing, then runs `target/release/winvm-rs[.exe]`.
 - Test: `just test` = quiet `cargo test` + the setup ShellSpec suite (`spec/`). Run before committing.
-- Format: `just fmt` / `just fmt-check` run taplo, pinned-nightly rustfmt, and clippy on check.
+- Format: `just fmt` writes formatting changes. `just fmt-check` checks formatting and Clippy. `just check` also enforces workspace architecture.
 - Install the global shim: `just install`; refresh after a rebuild: `just update`; remove: `just uninstall`.
 - just recipes are modular: root recipes are daily-driver forwarders; `just winvm ...` owns CLI build/test/format/run/install through `cargo run -p xtask -- <verb>`; `just setup ...` owns developer setup. Keep recipe bodies as thin forwarders.
 - Cross-platform: Ubuntu 24.04 (primary) + Windows 11 via Git Bash / MSYS2. **No PowerShell** — toolchain is bash + ShellSpec + cargo.
