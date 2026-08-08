@@ -6,7 +6,7 @@ use std::{
 
 use anyhow::{Context, Result};
 
-use crate::run;
+use crate::release;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum InstallAction {
@@ -27,8 +27,8 @@ impl InstallAction {
 
 pub(super) fn install() -> Result<()> {
     println!("Building release binary...");
-    run::build_release()?;
-    let src = run::release_bin_path()?;
+    release::build()?;
+    let src = release::binary_path()?;
     let dst = install_path()?;
     let action = install_cli_binary(&src, &dst)?;
     println!("winvm-rs {} -> {}", action.as_str(), dst.display());
@@ -58,7 +58,7 @@ fn install_path() -> Result<PathBuf> {
         Some(path) => PathBuf::from(path),
         None => home_dir()?.join(".local").join("bin"),
     };
-    Ok(bindir.join(run::cli_bin_name()))
+    Ok(bindir.join(release::binary_name()))
 }
 
 fn home_dir() -> Result<PathBuf> {
@@ -69,7 +69,7 @@ fn home_dir() -> Result<PathBuf> {
 }
 
 fn install_cli_binary(src: &Path, dst: &Path) -> Result<InstallAction> {
-    run::ensure_parent_dir(dst)?;
+    release::ensure_parent_directory(dst)?;
     copy_if_changed(src, dst)
 }
 

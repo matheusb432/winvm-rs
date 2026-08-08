@@ -6,7 +6,7 @@ The CLI supports `create`, `up`, `down`, `status`, `test`, `send`, and `open`. R
 
 ## Requirements
 
-Development requires `just`, Rust, ShellSpec, taplo, rumdl, and GitHub SSH access for the tagged cqrsy dependency. Runtime VM commands also require Docker and `/dev/kvm`. Ubuntu 24.04 is the primary host. Windows 11 through Git Bash or MSYS2 is the secondary target.
+Development requires `just`, Rust, ShellSpec, taplo, rumdl, ast-grep, and GitHub SSH access for the tagged cqrsy and xtk-test dependencies. Runtime VM commands also require Docker and `/dev/kvm`. Ubuntu 24.04 is the primary host. Windows 11 through Git Bash or MSYS2 is the secondary target.
 
 Set up repository-local tools and generated integration links:
 
@@ -20,10 +20,13 @@ just setup-all
 just build       # build target/release/winvm-rs[.exe]
 just test        # run Rust and ShellSpec suites
 just fmt         # format Rust, TOML, and Markdown
-just fmt-check   # check formatting and Clippy
-just check       # check formatting, Clippy, and package architecture
-just run --help  # build when needed, then run the release binary
+just fmt-check   # check Rust, TOML, and Markdown formatting
+just lint        # run Clippy with warnings denied
+just check       # run formatting, Clippy, ast-grep, and architecture gates
+just run --help  # run the release profile, building when needed
 ```
+
+`just test <cargo-arguments>` selects only Cargo and forwards those arguments unchanged, so `just test --package xtask` stays package-focused. Run the shell setup seam alone with `just setup test`.
 
 Install or refresh the executable with `just install` or `just update`. Remove it with `just uninstall`. `WINVM_RS_BINDIR` overrides the default `~/.local/bin` destination.
 
@@ -74,6 +77,6 @@ winvm-rs open
 - `crates/winvm-application/` owns cqrsy VM operations, typed requests and results, caller-relevant errors, lifecycle and transfer decisions, and `VmClient`.
 - `crates/winvm-infra/` owns dockur configuration and the concrete `VmClient` implementation over Docker, filesystem, socket, and guest-runner effects.
 - `tests/cli.rs` verifies the executable's help, output, filesystem behavior, diagnostics, and exit codes.
-- `xtask/` owns build, verification, test, run, install, and architecture automation.
+- `xtask/` owns aggregate static verification, bounded test execution, install effects, and the Cargo-metadata architecture gate.
 - `scripts/` and `spec/` contain the remaining portable setup shell seam and its ShellSpec coverage.
 - `docs/adr/` records architectural decisions. ADR-0001 selects dockur/windows.

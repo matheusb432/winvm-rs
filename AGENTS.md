@@ -22,12 +22,12 @@
 ## Maintenance
 
 - Setup: `just setup-all` installs/refreshes taplo + ShellSpec and recreates the Claude skill bridge. Narrow setup targets: `just setup taplo`, `just setup shellspec`, `just setup bootstrap`.
-- Build: `just build` delegates to the embedded `xtask` harness and writes `target/release/winvm-rs[.exe]`.
-- Run: `just run --help` builds if missing, then runs `target/release/winvm-rs[.exe]`.
-- Test: `just test` = quiet `cargo test` + the setup ShellSpec suite (`spec/`). Run before committing.
-- Format: `just fmt` writes formatting changes. `just fmt-check` checks formatting and Clippy. `just check` also enforces workspace architecture.
+- Build: `just build` invokes Cargo directly and writes `target/release/winvm-rs[.exe]`.
+- Run: `just run --help` invokes the release profile through Cargo, which builds only when needed.
+- Test: `just test` runs Cargo and the setup ShellSpec suite (`spec/`) through `xtk_test`. Run it before committing.
+- Format: `just fmt` writes formatting changes; `just fmt-check` checks them. `just lint` runs Clippy. `just check` aggregates formatting, Clippy, ast-grep, and workspace architecture gates.
 - Install the global shim: `just install`; refresh after a rebuild: `just update`; remove: `just uninstall`.
-- just recipes are modular: root recipes are daily-driver forwarders; `just winvm ...` owns CLI build/test/format/run/install through `cargo run -p xtask -- <verb>`; `just setup ...` owns developer setup. Keep recipe bodies as thin forwarders.
+- Just recipes are modular: root recipes are daily-driver forwarders; trivial `just winvm ...` commands invoke their native tools, while xtask owns aggregate checks, bounded test execution, and installation effects. `just setup ...` owns developer setup. Keep recipe bodies as thin forwarders.
 - Cross-platform: Ubuntu 24.04 (primary) + Windows 11 via Git Bash / MSYS2. **No PowerShell** — toolchain is bash + ShellSpec + cargo.
 
 ## Repo Skills

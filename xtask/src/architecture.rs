@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use anyhow::{Context, Result, bail};
 use cargo_metadata::{DependencyKind, MetadataCommand, PackageId};
 
-use crate::run;
+use crate::project;
 
 const APPLICATION_DEPENDENCY_POLICY: &str =
     "application packages cannot depend on infrastructure or process-root packages";
@@ -25,7 +25,7 @@ struct DependencyViolation<'package> {
 }
 
 pub(super) fn run() -> Result<()> {
-    let repository_root = run::repo_root()?;
+    let repository_root = project::repository_root()?;
     let metadata = MetadataCommand::new()
         .manifest_path(repository_root.join("Cargo.toml"))
         .current_dir(repository_root)

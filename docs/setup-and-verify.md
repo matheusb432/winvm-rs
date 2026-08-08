@@ -3,9 +3,9 @@
 ## Build
 
 - `just build` writes `target/release/winvm-rs[.exe]`.
-- `just run --help` builds the release binary when needed and runs it.
+- `just run --help` invokes the release profile through Cargo, which builds only when needed.
 - The pinned Rust toolchain is declared in `rust-toolchain.toml`.
-- The application crate resolves cqrsy from its `v0.10.0` Git tag through GitHub SSH.
+- The application crate resolves cqrsy from its `v0.10.0` Git tag through GitHub SSH. The xtask resolves xtk-test from its `v0.6.0` Git tag through the same transport.
 
 ## Setup
 
@@ -30,9 +30,11 @@
 - `PATH= winvm-rs status` exits 1 with a Docker-not-found diagnostic.
 - `winvm-rs send` copies `shared-vm/` contents without requiring Docker.
 - `winvm-rs send <path>` copies explicit files or directories and reports guest paths.
-- `just test` runs workspace tests and the setup ShellSpec suite.
-- `just fmt-check` checks TOML, Rust, Markdown, and Clippy.
-- `just check` also validates application, infrastructure, and process-root dependency direction from locked Cargo metadata.
+- `just test` runs workspace and setup ShellSpec suites through xtk-test, with bounded processes and logs under `.artifacts/`.
+- `just test <cargo-arguments>` selects only Cargo and preserves its native package, target, and test scope. `just setup test` runs only the ShellSpec seam.
+- `just fmt-check` checks TOML, Rust, and Markdown formatting.
+- `just lint` runs Clippy across every workspace target with warnings denied.
+- `just check` aggregates formatting, Clippy, ast-grep, and application/infrastructure/process-root dependency direction from locked Cargo metadata.
 
 The process root calls request-named cqrsy commands and queries directly. These operations own VM state decisions and depend on the application `VmClient` port. The dockur crate implements that port with external observations and effects.
 
@@ -49,6 +51,6 @@ The process root calls request-named cqrsy commands and queries directly. These 
 ## Tooling layout
 
 - Root Just recipes are daily-driver forwarders.
-- `just/winvm.justfile` delegates Rust automation to `xtask`.
+- `just/winvm.justfile` invokes native tools directly for trivial commands and delegates aggregate or effectful automation to `xtask`.
 - `just/setup.justfile` owns the portable setup shell seam.
-- `xtask` owns build, formatting, lint, architecture, tests, run, and install orchestration.
+- `xtask` owns aggregate static verification, bounded test execution, installation effects, and architecture policy.

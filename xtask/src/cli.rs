@@ -9,24 +9,12 @@ pub(super) struct Cli {
 
 #[derive(Subcommand)]
 pub(super) enum Command {
-    /// Build the release binary at target/release/winvm-rs[.exe].
-    Build,
-    /// Run all read-only formatting, lint, and architecture checks.
+    /// Run the complete read-only static quality gate.
     Check,
-    /// Format Rust and TOML; --check also runs clippy -D warnings.
-    Fmt {
-        /// Check formatting and clippy without writing changes.
-        #[arg(long)]
-        check: bool,
-    },
-    /// Run cargo tests and the remaining `ShellSpec` setup suite.
+    /// Reject forbidden outward workspace dependency edges.
+    CheckArchitecture,
+    /// Run Cargo and `ShellSpec` tests through the shared test runner.
     Test(TestArguments),
-    /// Build the release binary if missing, then run it with forwarded arguments.
-    Run {
-        /// Arguments forwarded to winvm-rs. Use `--` before winvm-rs flags.
-        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-        args: Vec<String>,
-    },
     /// Build and install the binary into `WINVM_RS_BINDIR` or ~/.local/bin.
     Install,
     /// Remove the installed binary.
@@ -38,8 +26,6 @@ pub(super) enum Command {
         #[arg(long, requires = "remove_config")]
         force: bool,
     },
-    /// Rebuild and refresh the installed binary in place.
-    Update,
 }
 
 #[derive(Args)]
@@ -47,10 +33,13 @@ pub(super) enum Command {
 pub(super) struct TestArguments {
     #[command(subcommand)]
     pub(super) command: Option<TestCommand>,
-    /// Stream full cargo test output instead of the quiet default.
+    /// Stream full selected-test output instead of the quiet default.
     #[arg(long)]
     pub(super) verbose: bool,
-    /// Extra arguments forwarded to cargo test after the default flags.
+    /// Emit one JSON test report to stdout.
+    #[arg(long)]
+    pub(super) json: bool,
+    /// Arguments forwarded unchanged to `cargo test`; supplying any selects only Cargo.
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     pub(super) cargo_args: Vec<String>,
 }

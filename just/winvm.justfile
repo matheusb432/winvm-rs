@@ -4,27 +4,37 @@ set working-directory := '..'
 
 # Spin up the Windows VM (create or start) and open the web viewer to use it.
 vm:
-    cargo run --quiet -p xtask -- run -- open
+    just winvm run open
 
 # Print the winvm-rs command reference.
 help:
-    cargo run --quiet -p xtask -- run -- --help
+    just winvm run --help
 
 # Build the release binary at target/release/winvm-rs[.exe].
 build:
-    cargo run --quiet -p xtask -- build
+    cargo build --release
 
 # Format Rust and TOML.
 fmt:
-    cargo run --quiet -p xtask -- fmt
+    taplo fmt
+    toolchain="$(tr -d '\r\n' < .rustfmt-nightly)"; cargo +"$toolchain" fmt
 
-# Check Rust and TOML formatting and enforce clippy (deny-on-warnings).
+# Check Rust and TOML formatting without writing.
 fmt-check:
-    cargo run --quiet -p xtask -- fmt --check
+    taplo fmt --check
+    toolchain="$(tr -d '\r\n' < .rustfmt-nightly)"; cargo +"$toolchain" fmt --check
 
-# Run formatting, lint, and architecture checks.
+# Run Clippy across every workspace target with warnings denied.
+lint:
+    cargo clippy --workspace --all-targets -- -D warnings
+
+# Run formatting, lint, ast-grep, and architecture checks.
 check:
     cargo run --quiet -p xtask -- check
+
+# Enforce application, infrastructure, and process-root dependency direction.
+check-architecture:
+    cargo run --quiet -p xtask -- check-architecture
 
 # Run tests, or collect quiet Rust coverage while forwarding cargo-llvm-cov arguments.
 test *args:
@@ -32,7 +42,7 @@ test *args:
 
 # Run the release binary, building it first when missing.
 run *args:
-    cargo run --quiet -p xtask -- run -- {{ args }}
+    cargo run --quiet --release --package winvm-rs -- {{ args }}
 
 # Install or refresh the binary on PATH (Linux; Windows via Git Bash).
 install:
@@ -44,4 +54,4 @@ uninstall *args:
 
 # Rebuild and refresh the installed binary in place.
 update:
-    cargo run --quiet -p xtask -- update
+    just winvm install

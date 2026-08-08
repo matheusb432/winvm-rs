@@ -1,56 +1,88 @@
-use std::process::Command;
-
 use anyhow::Result;
+use xtk_test::{Run, Test, surface};
 
 use crate::{
     cli::{TestArguments, TestCommand},
-    proc,
+    process,
+    task::Step,
 };
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum TestSelection {
+    Repository,
+    Cargo,
+}
+
+impl TestSelection {
+    fn from_cargo_arguments(arguments: &[String]) -> Self {
+        if arguments.is_empty() {
+            Self::Repository
+        } else {
+            Self::Cargo
+        }
+    }
+
+    const fn scope(self) -> &'static str {
+        match self {
+            Self::Repository => "test",
+            Self::Cargo => "cargo",
+        }
+    }
+}
 
 pub(super) fn run(arguments: &TestArguments) -> Result<()> {
     if let Some(TestCommand::Coverage(coverage)) = &arguments.command {
         return run_coverage(&coverage.arguments_extra);
     }
 
-    let mut cargo = Command::new("cargo");
-    cargo.args(cargo_test_arguments(
-        arguments.verbose,
-        &arguments.cargo_args,
-    ));
-    proc::run("cargo test", &mut cargo)?;
-
-    let mut shellspec = Command::new("shellspec");
-    proc::run("shellspec", &mut shellspec)
+    let selection = TestSelection::from_cargo_arguments(&arguments.cargo_args);
+    let mut tests =
+        vec![
+            Test::try_new("cargo", surface::CARGO, "cargo")?.args(cargo_test_arguments(
+                arguments.verbose,
+                &arguments.cargo_args,
+            )),
+        ];
+    if selection == TestSelection::Repository {
+        tests.push(Test::try_new("shellspec", surface::OPAQUE, "shellspec")?);
+    }
+    Run::try_new(selection.scope(), tests)?
+        .verbose(arguments.verbose)
+        .json(arguments.json)
+        .execute()?;
+    Ok(())
 }
 
 fn cargo_test_arguments(verbose: bool, arguments_extra: &[String]) -> Vec<String> {
-    let mut arguments = vec!["test".to_string(), "--workspace".to_string()];
-    if !verbose && arguments_extra.is_empty() {
-        arguments.push("--quiet".to_string());
+    let mut arguments = vec!["test".to_string()];
+    if arguments_extra.is_empty() {
+        arguments.push("--workspace".to_string());
+        if !verbose {
+            arguments.push("--quiet".to_string());
+        }
     }
     arguments.extend(arguments_extra.iter().cloned());
     arguments
 }
 
 fn run_coverage(arguments_extra: &[String]) -> Result<()> {
-    let mut cargo = Command::new("cargo");
-    cargo.args(coverage_arguments(arguments_extra));
-    proc::run("test coverage", &mut cargo)?;
+    process::run_step(&coverage_step(arguments_extra))?;
     if coverage_cleanup_is_required(arguments_extra) {
-        let mut cargo = Command::new("cargo");
-        cargo.args(["clean", "--target-dir", "target/llvm-cov-target"]);
-        proc::run("clean coverage artifacts", &mut cargo)?;
+        process::run_step(&Step::new(
+            "clean coverage artifacts",
+            "cargo",
+            ["clean", "--target-dir", "target/llvm-cov-target"],
+        ))?;
     }
     Ok(())
 }
 
-fn coverage_arguments(arguments_extra: &[String]) -> Vec<String> {
-    let mut arguments = vec!["llvm-cov".to_string(), "--workspace".to_string()];
+fn coverage_step(arguments_extra: &[String]) -> Step {
+    let mut step = Step::new("test coverage", "cargo", ["llvm-cov", "--workspace"]);
     if !coverage_output_is_explicit(arguments_extra) {
-        arguments.push("--quiet".to_string());
+        step = step.with_arguments(["--quiet"]);
     }
-    arguments.extend(arguments_extra.iter().cloned());
-    arguments
+    step.with_arguments(arguments_extra.iter().cloned())
 }
 
 fn coverage_cleanup_is_required(arguments: &[String]) -> bool {
@@ -77,22 +109,47 @@ mod tests {
     use super::*;
 
     #[test]
-    fn ordinary_tests_cover_the_workspace_and_default_to_quiet() {
+    fn repository_tests_cover_the_workspace_and_default_to_quiet() {
         assert_eq!(
             cargo_test_arguments(false, &[]),
             ["test", "--workspace", "--quiet"]
         );
+        assert_eq!(cargo_test_arguments(true, &[]), ["test", "--workspace"]);
+    }
+
+    #[test]
+    fn cargo_arguments_preserve_native_package_target_and_test_selection() {
         assert_eq!(
-            cargo_test_arguments(true, &["release_sequence".to_string()]),
-            ["test", "--workspace", "release_sequence"]
+            cargo_test_arguments(false, &["--package".to_string(), "xtask".to_string()]),
+            ["test", "--package", "xtask"]
+        );
+        assert_eq!(
+            cargo_test_arguments(false, &["release_sequence".to_string()]),
+            ["test", "release_sequence"]
+        );
+    }
+
+    #[test]
+    fn cargo_arguments_select_only_the_cargo_suite() {
+        assert_eq!(
+            TestSelection::from_cargo_arguments(&[]),
+            TestSelection::Repository
+        );
+        assert_eq!(
+            TestSelection::from_cargo_arguments(&["--package".to_string()]),
+            TestSelection::Cargo
         );
     }
 
     #[test]
     fn test_coverage_defaults_to_quiet_and_forwards_arguments() {
         assert_eq!(
-            coverage_arguments(&["--show-missing-lines".to_string()]),
-            ["llvm-cov", "--workspace", "--quiet", "--show-missing-lines"]
+            coverage_step(&["--show-missing-lines".to_string()]),
+            Step::new(
+                "test coverage",
+                "cargo",
+                ["llvm-cov", "--workspace", "--quiet", "--show-missing-lines"],
+            )
         );
     }
 

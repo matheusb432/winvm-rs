@@ -25,15 +25,18 @@ fmt:
     just winvm fmt
     just md fmt
 
-# Check Rust, TOML, and Markdown formatting without writing (CI gate).
+# Check Rust, TOML, and Markdown formatting without writing.
 fmt-check:
     just winvm fmt-check
     just md fmt-check
 
-# Run all read-only Rust architecture, lint, and formatting checks.
+# Run Clippy across every Rust workspace target with warnings denied.
+lint:
+    just winvm lint
+
+# Run all read-only formatting, lint, ast-grep, and architecture checks.
 check:
     just winvm check
-    just md fmt-check
 
 # Run tests, or use `just test coverage`; coverage defaults to quiet and forwards cargo-llvm-cov arguments.
 test *args:
