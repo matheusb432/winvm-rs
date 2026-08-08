@@ -1,14 +1,22 @@
 use std::{
-    cell::RefCell, collections::VecDeque, fs, io, net::TcpListener, num::NonZeroU16, path::Path,
-    rc::Rc, thread, time::Duration,
+    collections::VecDeque,
+    fs, io,
+    net::TcpListener,
+    num::NonZeroU16,
+    path::Path,
+    sync::{Arc, Mutex, MutexGuard},
+    thread,
+    time::Duration,
 };
 
 use tempfile::TempDir;
 use winvm_application::vm::{
-    VmStatus, create_vm, get_vm_status,
-    send_files::{self, ExistingDestinationPolicy, SendFiles, SendFilesError},
-    start_vm, stop_vm,
+    VmStatus,
+    create_vm::{self, CreateVm},
+    get_vm_status::{self, GetVmStatus},
+    send_files::{self, ExistingDestinationPolicy, SendFiles},
     test_release::{self, TestRelease},
+    vm_client::VmClient,
 };
 
 use super::{
@@ -18,7 +26,7 @@ use super::{
 
 #[derive(Clone, Default)]
 struct ScriptedDocker {
-    state: Rc<RefCell<ScriptedDockerState>>,
+    state: Arc<Mutex<ScriptedDockerState>>,
 }
 
 #[derive(Default)]
@@ -29,17 +37,23 @@ struct ScriptedDockerState {
 
 impl ScriptedDocker {
     fn push(&self, output: io::Result<CommandOutput>) {
-        self.state.borrow_mut().outputs.push_back(output);
+        self.state().outputs.push_back(output);
     }
 
     fn calls(&self) -> Vec<Vec<String>> {
-        self.state.borrow().calls.clone()
+        self.state().calls.clone()
+    }
+
+    fn state(&self) -> MutexGuard<'_, ScriptedDockerState> {
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
 impl DockerRunner for ScriptedDocker {
     fn run(&self, arguments: &[String]) -> io::Result<CommandOutput> {
-        let mut state = self.state.borrow_mut();
+        let mut state = self.state();
         state.calls.push(arguments.to_vec());
         state.outputs.pop_front().ok_or_else(|| {
             io::Error::new(
@@ -83,7 +97,7 @@ fn create_emits_the_dockur_protocol_and_installs_the_guest_runner() {
     docker.push(Ok(output(0, "container-id\n", "")));
     let vm = Dockur::with_runner(test_config(directory.path(), 9), docker.clone());
 
-    create_vm::execute(&vm).unwrap();
+    create_vm::execute(CreateVm, &vm).unwrap();
 
     let calls = docker.calls();
     assert_eq!(calls[0], ["inspect", "--type", "container", "wvm-test"]);
@@ -100,28 +114,23 @@ fn create_emits_the_dockur_protocol_and_installs_the_guest_runner() {
 }
 
 #[test]
-fn lifecycle_operations_translate_docker_state_and_commands() {
+fn lifecycle_effects_translate_to_single_docker_commands() {
     let directory = TempDir::new().unwrap();
     let start_docker = ScriptedDocker::default();
-    start_docker.push(Ok(output(0, stopped_inspection(), "")));
     start_docker.push(Ok(output(0, "wvm-test\n", "")));
     let vm = Dockur::with_runner(test_config(directory.path(), 9), start_docker.clone());
 
-    start_vm::execute(&vm).unwrap();
+    vm.start().unwrap();
 
-    assert_eq!(start_docker.calls()[1], ["start", "wvm-test"]);
+    assert_eq!(start_docker.calls(), [["start", "wvm-test"]]);
 
     let stop_docker = ScriptedDocker::default();
-    stop_docker.push(Ok(output(0, running_inspection(), "")));
     stop_docker.push(Ok(output(0, "wvm-test\n", "")));
     let vm = Dockur::with_runner(test_config(directory.path(), 9), stop_docker.clone());
 
-    stop_vm::execute(&vm).unwrap();
+    vm.stop().unwrap();
 
-    assert_eq!(
-        stop_docker.calls()[1],
-        ["stop", "--time", "120", "wvm-test"]
-    );
+    assert_eq!(stop_docker.calls(), [["stop", "--time", "120", "wvm-test"]]);
 }
 
 #[test]
@@ -130,7 +139,10 @@ fn status_reports_absence_and_guest_readiness() {
     let absent_docker = ScriptedDocker::default();
     missing_container(&absent_docker);
     let vm = Dockur::with_runner(test_config(directory.path(), 9), absent_docker);
-    assert_eq!(get_vm_status::execute(&vm).unwrap(), VmStatus::NotCreated);
+    assert_eq!(
+        get_vm_status::execute(GetVmStatus, &vm).unwrap(),
+        VmStatus::NotCreated
+    );
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let docker = ScriptedDocker::default();
@@ -139,7 +151,10 @@ fn status_reports_absence_and_guest_readiness() {
         test_config(directory.path(), listener.local_addr().unwrap().port()),
         docker,
     );
-    assert_eq!(get_vm_status::execute(&vm).unwrap(), VmStatus::Running);
+    assert_eq!(
+        get_vm_status::execute(GetVmStatus, &vm).unwrap(),
+        VmStatus::Running
+    );
 }
 
 #[test]
@@ -149,77 +164,9 @@ fn status_rejects_an_empty_successful_docker_inspection() {
     docker.push(Ok(output(0, "[]", "")));
     let vm = Dockur::with_runner(test_config(directory.path(), 9), docker);
 
-    let error = get_vm_status::execute(&vm).unwrap_err();
+    let error = get_vm_status::execute(GetVmStatus, &vm).unwrap_err();
 
     assert!(error.to_string().contains("returned no containers"));
-}
-
-#[test]
-fn send_refreshes_files_in_the_configured_shared_directory_without_docker() {
-    let directory = TempDir::new().unwrap();
-    let config = test_config(directory.path(), 9);
-    let source = directory.path().join("app.exe");
-    fs::write(&source, "new").unwrap();
-    fs::create_dir_all(config.shared_directory()).unwrap();
-    fs::write(config.shared_directory().join("app.exe"), "old").unwrap();
-    let docker = ScriptedDocker::default();
-    missing_container(&docker);
-    let vm = Dockur::with_runner(config.clone(), docker);
-
-    let result = send_files::execute(
-        SendFiles::try_from_paths(vec![source], ExistingDestinationPolicy::RefreshFiles).unwrap(),
-        &vm,
-    )
-    .unwrap();
-
-    assert_eq!(
-        fs::read_to_string(config.shared_directory().join("app.exe")).unwrap(),
-        "new"
-    );
-    assert_eq!(result.entries()[0].name().to_string(), "app.exe");
-    assert_eq!(
-        result.entries()[0].guest_destination().to_string(),
-        "Desktop\\Shared\\app.exe"
-    );
-}
-
-#[test]
-fn send_requires_replace_policy_for_directories_then_replaces_them() {
-    let directory = TempDir::new().unwrap();
-    let config = test_config(directory.path(), 9);
-    let source = directory.path().join("assets");
-    fs::create_dir_all(source.join("icons")).unwrap();
-    fs::write(source.join("icons/new.ico"), "new").unwrap();
-    fs::create_dir_all(config.shared_directory().join("assets")).unwrap();
-    fs::write(config.shared_directory().join("assets/old.txt"), "old").unwrap();
-    let docker = ScriptedDocker::default();
-    missing_container(&docker);
-    missing_container(&docker);
-    let vm = Dockur::with_runner(config.clone(), docker);
-
-    let error = send_files::execute(
-        SendFiles::try_from_paths(
-            vec![source.clone()],
-            ExistingDestinationPolicy::RefreshFiles,
-        )
-        .unwrap(),
-        &vm,
-    )
-    .unwrap_err();
-
-    assert!(matches!(error, SendFilesError::DestinationExists { .. }));
-
-    send_files::execute(
-        SendFiles::try_from_paths(vec![source], ExistingDestinationPolicy::Replace).unwrap(),
-        &vm,
-    )
-    .unwrap();
-
-    assert!(!config.shared_directory().join("assets/old.txt").exists());
-    assert_eq!(
-        fs::read_to_string(config.shared_directory().join("assets/icons/new.ico")).unwrap(),
-        "new"
-    );
 }
 
 #[test]
@@ -257,9 +204,7 @@ fn release_test_resets_storage_stages_the_artifact_and_observes_success() {
     let config = test_config(directory.path(), listener.local_addr().unwrap().port());
     let docker = ScriptedDocker::default();
     docker.push(Ok(output(0, running_inspection(), "")));
-    docker.push(Ok(output(0, running_inspection(), "")));
     docker.push(Ok(output(0, "wvm-test\n", "")));
-    docker.push(Ok(output(0, stopped_inspection(), "")));
     docker.push(Ok(output(0, "wvm-test\n", "")));
     docker.push(Ok(output(0, running_inspection(), "")));
     fs::create_dir_all(config.storage_directory()).unwrap();
@@ -296,8 +241,8 @@ fn release_test_resets_storage_stages_the_artifact_and_observes_success() {
         fs::read_to_string(result_directory.join("artifact/app.exe")).unwrap(),
         "binary"
     );
-    assert_eq!(docker.calls()[2], ["stop", "--time", "120", "wvm-test"]);
-    assert_eq!(docker.calls()[4], ["start", "wvm-test"]);
+    assert_eq!(docker.calls()[1], ["stop", "--time", "120", "wvm-test"]);
+    assert_eq!(docker.calls()[2], ["start", "wvm-test"]);
 }
 
 #[test]
@@ -306,8 +251,6 @@ fn release_test_preserves_guest_failure_output() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let config = test_config(directory.path(), listener.local_addr().unwrap().port());
     let docker = ScriptedDocker::default();
-    docker.push(Ok(output(0, stopped_inspection(), "")));
-    docker.push(Ok(output(0, stopped_inspection(), "")));
     docker.push(Ok(output(0, stopped_inspection(), "")));
     docker.push(Ok(output(0, "wvm-test\n", "")));
     docker.push(Ok(output(0, running_inspection(), "")));

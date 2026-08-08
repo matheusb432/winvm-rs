@@ -1,11 +1,11 @@
 use std::{
-    fmt,
+    fmt, fs, io,
     path::{Path, PathBuf},
 };
 
 use thiserror::Error;
 
-use super::ExternalError;
+use super::vm_client::VmClient;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExistingDestinationPolicy {
@@ -175,10 +175,6 @@ impl SendFilesOk {
     }
 }
 
-pub trait FileSender {
-    fn send_files(&self, request: SendFiles) -> Result<SendFilesOk, SendFilesError>;
-}
-
 #[derive(Debug, Error)]
 pub enum SendFilesError {
     #[error("send source not found: {}", path.display())]
@@ -199,20 +195,220 @@ pub enum SendFilesError {
     #[error("invalid transfer name for {}: {reason}", path.display())]
     TransferNameInvalid { path: PathBuf, reason: String },
 
-    #[error(transparent)]
-    External(#[from] ExternalError),
+    #[error("failed to {action} {}: {source}", path.display())]
+    FileSystem {
+        action: &'static str,
+        path: PathBuf,
+        #[source]
+        source: io::Error,
+    },
 }
 
-pub fn execute(
-    request: SendFiles,
-    sender: &impl FileSender,
-) -> Result<SendFilesOk, SendFilesError> {
-    sender.send_files(request)
+#[cqrsy::command]
+pub fn execute(request: SendFiles, client: &impl VmClient) -> Result<SendFilesOk, SendFilesError> {
+    let (explicit_sources, destination_policy) = request.into_parts();
+    let sources = match explicit_sources {
+        Some(sources) => sources,
+        None => default_sources(Path::new(SendFiles::DEFAULT_SOURCE_DIRECTORY))?,
+    };
+    // Sending remains available offline when Docker discovery fails.
+    let shared_directory = client
+        .discover_shared_directory()
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| client.configured_shared_directory().to_path_buf());
+    let entries = sources
+        .iter()
+        .map(|source| copy_source(&shared_directory, source, destination_policy))
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(SendFilesOk::new(entries))
+}
+
+fn copy_source(
+    shared_directory: &Path,
+    source: &SendSourcePath,
+    destination_policy: ExistingDestinationPolicy,
+) -> Result<SentEntry, SendFilesError> {
+    let source_path = source.as_path();
+    let metadata = fs::symlink_metadata(source_path).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            SendFilesError::SourceNotFound {
+                path: source_path.to_path_buf(),
+            }
+        } else {
+            SendFilesError::FileSystem {
+                action: "read",
+                path: source_path.to_path_buf(),
+                source: error,
+            }
+        }
+    })?;
+    let source_type = metadata.file_type();
+    if !source_type.is_file() && !source_type.is_dir() {
+        return Err(SendFilesError::SourceUnsupported {
+            path: source_path.to_path_buf(),
+        });
+    }
+
+    let transfer_name = source.transfer_name().clone();
+    let destination = shared_directory.join(transfer_name.to_string());
+    fs::create_dir_all(shared_directory).map_err(|source| SendFilesError::FileSystem {
+        action: "create",
+        path: shared_directory.to_path_buf(),
+        source,
+    })?;
+    if let Some(destination_type) = existing_destination_type(&destination)? {
+        let refreshes_file = source_type.is_file()
+            && destination_type.is_file()
+            && destination_policy == ExistingDestinationPolicy::RefreshFiles;
+        if !refreshes_file {
+            if destination_policy != ExistingDestinationPolicy::Replace {
+                return Err(SendFilesError::DestinationExists { path: destination });
+            }
+            remove_path(&destination)?;
+        }
+    }
+
+    if source_type.is_dir() {
+        copy_directory(source_path, &destination)?;
+    } else {
+        fs::copy(source_path, &destination).map_err(|source| SendFilesError::FileSystem {
+            action: "copy",
+            path: source_path.to_path_buf(),
+            source,
+        })?;
+    }
+    Ok(SentEntry::new(transfer_name))
+}
+
+fn existing_destination_type(path: &Path) -> Result<Option<fs::FileType>, SendFilesError> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) => Ok(Some(metadata.file_type())),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(SendFilesError::FileSystem {
+            action: "read",
+            path: path.to_path_buf(),
+            source,
+        }),
+    }
+}
+
+fn default_sources(default_directory: &Path) -> Result<Vec<SendSourcePath>, SendFilesError> {
+    let metadata = fs::symlink_metadata(default_directory).map_err(|error| {
+        if error.kind() == io::ErrorKind::NotFound {
+            SendFilesError::DefaultSourceNotFound {
+                path: default_directory.to_path_buf(),
+            }
+        } else {
+            SendFilesError::FileSystem {
+                action: "read",
+                path: default_directory.to_path_buf(),
+                source: error,
+            }
+        }
+    })?;
+    if !metadata.file_type().is_dir() {
+        return Err(SendFilesError::SourceUnsupported {
+            path: default_directory.to_path_buf(),
+        });
+    }
+
+    let mut paths = fs::read_dir(default_directory)
+        .map_err(|source| SendFilesError::FileSystem {
+            action: "read",
+            path: default_directory.to_path_buf(),
+            source,
+        })?
+        .map(|entry| {
+            entry
+                .map(|entry| entry.path())
+                .map_err(|source| SendFilesError::FileSystem {
+                    action: "read entry in",
+                    path: default_directory.to_path_buf(),
+                    source,
+                })
+        })
+        .collect::<Result<Vec<PathBuf>, _>>()?;
+    paths.sort();
+    if paths.is_empty() {
+        return Err(SendFilesError::DefaultSourceEmpty {
+            path: default_directory.to_path_buf(),
+        });
+    }
+    paths.into_iter().map(SendSourcePath::try_new).collect()
+}
+
+fn copy_directory(source: &Path, destination: &Path) -> Result<(), SendFilesError> {
+    fs::create_dir_all(destination).map_err(|source| SendFilesError::FileSystem {
+        action: "create",
+        path: destination.to_path_buf(),
+        source,
+    })?;
+    for entry in fs::read_dir(source).map_err(|error| SendFilesError::FileSystem {
+        action: "read",
+        path: source.to_path_buf(),
+        source: error,
+    })? {
+        let entry = entry.map_err(|error| SendFilesError::FileSystem {
+            action: "read entry in",
+            path: source.to_path_buf(),
+            source: error,
+        })?;
+        let entry_source = entry.path();
+        let entry_destination = destination.join(entry.file_name());
+        let file_type = entry
+            .file_type()
+            .map_err(|source| SendFilesError::FileSystem {
+                action: "read type of",
+                path: entry_source.clone(),
+                source,
+            })?;
+        if file_type.is_dir() {
+            copy_directory(&entry_source, &entry_destination)?;
+        } else if file_type.is_file() {
+            fs::copy(&entry_source, &entry_destination).map_err(|source| {
+                SendFilesError::FileSystem {
+                    action: "copy",
+                    path: entry_source,
+                    source,
+                }
+            })?;
+        } else {
+            return Err(SendFilesError::SourceUnsupported { path: entry_source });
+        }
+    }
+    Ok(())
+}
+
+fn remove_path(path: &Path) -> Result<(), SendFilesError> {
+    let metadata = fs::symlink_metadata(path).map_err(|source| SendFilesError::FileSystem {
+        action: "read",
+        path: path.to_path_buf(),
+        source,
+    })?;
+    if metadata.file_type().is_dir() {
+        fs::remove_dir_all(path).map_err(|source| SendFilesError::FileSystem {
+            action: "remove",
+            path: path.to_path_buf(),
+            source,
+        })
+    } else {
+        fs::remove_file(path).map_err(|source| SendFilesError::FileSystem {
+            action: "remove",
+            path: path.to_path_buf(),
+            source,
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
+    use tempfile::TempDir;
+
     use super::*;
+    use crate::vm::{test_support::TestVmClient, vm_client::VmContainerState};
 
     #[test]
     fn empty_transport_paths_select_the_default_source_directory() {
@@ -234,5 +430,62 @@ mod tests {
         let sources = sources.unwrap();
         assert_eq!(sources[0].as_path(), Path::new("dist/app.exe"));
         assert_eq!(destination_policy, ExistingDestinationPolicy::Replace);
+    }
+
+    #[test]
+    fn send_refreshes_a_file_in_the_configured_directory_when_discovery_fails() {
+        let directory = TempDir::new().unwrap();
+        let source = directory.path().join("app.exe");
+        let shared = directory.path().join("shared");
+        fs::write(&source, "new").unwrap();
+        fs::create_dir_all(&shared).unwrap();
+        fs::write(shared.join("app.exe"), "old").unwrap();
+        let client = TestVmClient::new(VmContainerState::NotCreated)
+            .with_shared_directories(shared.clone(), None)
+            .with_shared_discovery_failure();
+        let request =
+            SendFiles::try_from_paths(vec![source], ExistingDestinationPolicy::RefreshFiles)
+                .unwrap();
+
+        let result = execute(request, &client).unwrap();
+
+        assert_eq!(fs::read_to_string(shared.join("app.exe")).unwrap(), "new");
+        assert_eq!(result.entries()[0].name().to_string(), "app.exe");
+    }
+
+    #[test]
+    fn send_requires_replace_policy_for_an_existing_directory() {
+        let directory = TempDir::new().unwrap();
+        let source = directory.path().join("assets");
+        let shared = directory.path().join("shared");
+        fs::create_dir_all(source.join("icons")).unwrap();
+        fs::write(source.join("icons/new.ico"), "new").unwrap();
+        fs::create_dir_all(shared.join("assets")).unwrap();
+        fs::write(shared.join("assets/old.txt"), "old").unwrap();
+        let client = TestVmClient::new(VmContainerState::NotCreated)
+            .with_shared_directories(shared.clone(), None);
+
+        let error = execute(
+            SendFiles::try_from_paths(
+                vec![source.clone()],
+                ExistingDestinationPolicy::RefreshFiles,
+            )
+            .unwrap(),
+            &client,
+        )
+        .unwrap_err();
+        assert!(matches!(error, SendFilesError::DestinationExists { .. }));
+
+        execute(
+            SendFiles::try_from_paths(vec![source], ExistingDestinationPolicy::Replace).unwrap(),
+            &client,
+        )
+        .unwrap();
+
+        assert!(!shared.join("assets/old.txt").exists());
+        assert_eq!(
+            fs::read_to_string(shared.join("assets/icons/new.ico")).unwrap(),
+            "new"
+        );
     }
 }

@@ -1,30 +1,20 @@
-use std::path::{Path, PathBuf};
+use std::{
+    path::PathBuf,
+    thread,
+    time::{Duration, Instant},
+};
 
 use thiserror::Error;
 
-use super::ExternalError;
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReleaseArtifactPath {
-    path: PathBuf,
-    file_name: String,
-}
-
-impl ReleaseArtifactPath {
-    #[must_use]
-    pub fn as_path(&self) -> &Path {
-        &self.path
-    }
-
-    #[must_use]
-    pub fn file_name(&self) -> &str {
-        &self.file_name
-    }
-}
+use super::{
+    VmStatus,
+    get_vm_status::{self, GetVmStatus},
+    vm_client::{ReleaseArtifact, VmAcceleration, VmClient, VmClientError, VmContainerState},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TestRelease {
-    artifact: ReleaseArtifactPath,
+    artifact: ReleaseArtifact,
 }
 
 impl TestRelease {
@@ -48,40 +38,14 @@ impl TestRelease {
         }
         let file_name = file_name.to_owned();
         Ok(Self {
-            artifact: ReleaseArtifactPath { path, file_name },
+            artifact: ReleaseArtifact::new(path, file_name),
         })
     }
 
     #[must_use]
-    pub fn into_artifact(self) -> ReleaseArtifactPath {
+    pub fn into_artifact(self) -> ReleaseArtifact {
         self.artifact
     }
-}
-
-pub trait ReleaseTestEnvironment {
-    fn validate_release_artifact(
-        &self,
-        artifact: &ReleaseArtifactPath,
-    ) -> Result<(), TestReleaseError>;
-
-    fn validate_release_test_host(&self) -> Result<(), TestReleaseError>;
-
-    fn ensure_release_test_vm_exists(&self) -> Result<(), TestReleaseError>;
-
-    fn stop_release_test_vm(&self) -> Result<(), TestReleaseError>;
-
-    fn reset_release_test_storage(&self) -> Result<(), TestReleaseError>;
-
-    fn start_release_test_vm(&self) -> Result<(), TestReleaseError>;
-
-    fn wait_for_release_test_vm(&self) -> Result<(), TestReleaseError>;
-
-    fn stage_release_artifact(
-        &self,
-        artifact: &ReleaseArtifactPath,
-    ) -> Result<(), TestReleaseError>;
-
-    fn wait_for_release_test_result(&self) -> Result<(), TestReleaseError>;
 }
 
 #[derive(Debug, Error)]
@@ -115,114 +79,102 @@ pub enum TestReleaseError {
     },
 
     #[error(transparent)]
-    External(#[from] ExternalError),
+    Client(#[from] VmClientError),
 }
 
-pub fn execute(
-    request: TestRelease,
-    environment: &impl ReleaseTestEnvironment,
-) -> Result<(), TestReleaseError> {
+#[cqrsy::command]
+pub fn execute(request: TestRelease, client: &impl VmClient) -> Result<(), TestReleaseError> {
     let artifact = request.into_artifact();
-    environment.validate_release_artifact(&artifact)?;
-    environment.validate_release_test_host()?;
-    environment.ensure_release_test_vm_exists()?;
-    environment.stop_release_test_vm()?;
-    environment.reset_release_test_storage()?;
-    environment.start_release_test_vm()?;
-    environment.wait_for_release_test_vm()?;
-    environment.stage_release_artifact(&artifact)?;
-    environment.wait_for_release_test_result()
+    if !artifact.as_path().is_file() {
+        return Err(TestReleaseError::ArtifactNotFound {
+            path: artifact.as_path().to_path_buf(),
+        });
+    }
+    if let VmAcceleration::Unavailable { path } = client.acceleration() {
+        return Err(TestReleaseError::KvmUnavailable { path });
+    }
+    match client.inspect()? {
+        VmContainerState::NotCreated => return Err(TestReleaseError::VmNotCreated),
+        VmContainerState::Running => client.stop()?,
+        VmContainerState::Stopped | VmContainerState::Unknown => {}
+    }
+
+    let storage = client.storage_observation();
+    if !storage.golden_exists() {
+        if !storage.storage_exists() {
+            return Err(TestReleaseError::StorageNotReady {
+                path: storage.storage_directory().to_path_buf(),
+            });
+        }
+        client.seed_golden_storage()?;
+    }
+    client.restore_golden_storage()?;
+    client.start()?;
+    wait_until_ready(client)?;
+    client.stage_release_artifact(&artifact)?;
+    wait_for_release_test_result(client)
+}
+
+fn wait_until_ready(client: &impl VmClient) -> Result<(), TestReleaseError> {
+    let timeout = client.readiness_timeout();
+    let started_at = Instant::now();
+    loop {
+        if get_vm_status::execute(GetVmStatus, client)? == VmStatus::Running {
+            return Ok(());
+        }
+        let elapsed = started_at.elapsed();
+        if elapsed >= timeout {
+            return Err(TestReleaseError::Timeout {
+                message: format!(
+                    "Windows guest did not become RDP-ready within {} seconds",
+                    timeout.as_secs()
+                ),
+            });
+        }
+        thread::sleep(timeout.saturating_sub(elapsed).min(Duration::from_secs(2)));
+    }
+}
+
+fn wait_for_release_test_result(client: &impl VmClient) -> Result<(), TestReleaseError> {
+    let timeout = client.release_test_timeout();
+    let started_at = Instant::now();
+    loop {
+        if let Some(result) = client.read_release_test_result()? {
+            let (exit_code, stdout, stderr) = result.into_parts();
+            return if exit_code == 0 {
+                Ok(())
+            } else {
+                Err(TestReleaseError::GuestFailed {
+                    exit_code,
+                    stdout,
+                    stderr,
+                })
+            };
+        }
+        let elapsed = started_at.elapsed();
+        if elapsed >= timeout {
+            return Err(TestReleaseError::Timeout {
+                message: format!(
+                    "guest test runner did not write exit-code.txt within {} seconds",
+                    timeout.as_secs()
+                ),
+            });
+        }
+        thread::sleep(timeout.saturating_sub(elapsed).min(Duration::from_secs(1)));
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
+    use std::fs;
+
+    use tempfile::TempDir;
 
     use super::*;
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-    enum TestState {
-        Initial,
-        ArtifactValidated,
-        HostValidated,
-        VmFound,
-        VmStopped,
-        StorageReset,
-        VmStarted,
-        VmReady,
-        ArtifactStaged,
-        Completed,
-    }
-
-    struct InMemoryReleaseTest {
-        state: Cell<TestState>,
-    }
-
-    impl InMemoryReleaseTest {
-        fn new() -> Self {
-            Self {
-                state: Cell::new(TestState::Initial),
-            }
-        }
-
-        fn transition(&self, expected: TestState, next: TestState) -> Result<(), TestReleaseError> {
-            if self.state.get() != expected {
-                return Err(ExternalError::Command {
-                    message: format!(
-                        "invalid release-test transition from {:?}; expected {expected:?}",
-                        self.state.get()
-                    ),
-                }
-                .into());
-            }
-            self.state.set(next);
-            Ok(())
-        }
-    }
-
-    impl ReleaseTestEnvironment for InMemoryReleaseTest {
-        fn validate_release_artifact(
-            &self,
-            _artifact: &ReleaseArtifactPath,
-        ) -> Result<(), TestReleaseError> {
-            self.transition(TestState::Initial, TestState::ArtifactValidated)
-        }
-
-        fn validate_release_test_host(&self) -> Result<(), TestReleaseError> {
-            self.transition(TestState::ArtifactValidated, TestState::HostValidated)
-        }
-
-        fn ensure_release_test_vm_exists(&self) -> Result<(), TestReleaseError> {
-            self.transition(TestState::HostValidated, TestState::VmFound)
-        }
-
-        fn stop_release_test_vm(&self) -> Result<(), TestReleaseError> {
-            self.transition(TestState::VmFound, TestState::VmStopped)
-        }
-
-        fn reset_release_test_storage(&self) -> Result<(), TestReleaseError> {
-            self.transition(TestState::VmStopped, TestState::StorageReset)
-        }
-
-        fn start_release_test_vm(&self) -> Result<(), TestReleaseError> {
-            self.transition(TestState::StorageReset, TestState::VmStarted)
-        }
-
-        fn wait_for_release_test_vm(&self) -> Result<(), TestReleaseError> {
-            self.transition(TestState::VmStarted, TestState::VmReady)
-        }
-
-        fn stage_release_artifact(
-            &self,
-            _artifact: &ReleaseArtifactPath,
-        ) -> Result<(), TestReleaseError> {
-            self.transition(TestState::VmReady, TestState::ArtifactStaged)
-        }
-
-        fn wait_for_release_test_result(&self) -> Result<(), TestReleaseError> {
-            self.transition(TestState::ArtifactStaged, TestState::Completed)
-        }
-    }
+    use crate::vm::{
+        test_support::TestVmClient,
+        vm_client::{GuestTestResult, VmStorageObservation},
+    };
 
     #[test]
     fn release_artifact_rejects_batch_command_metacharacters() {
@@ -236,11 +188,54 @@ mod tests {
 
     #[test]
     fn release_test_owns_the_clean_vm_execution_sequence() {
-        let environment = InMemoryReleaseTest::new();
-        let request = TestRelease::try_new(PathBuf::from("dist/app.exe")).unwrap();
+        let directory = TempDir::new().unwrap();
+        let artifact = directory.path().join("app.exe");
+        fs::write(&artifact, "binary").unwrap();
+        let client = TestVmClient::new(VmContainerState::Running)
+            .with_guest_ready()
+            .with_storage(
+                VmStorageObservation::new(PathBuf::from("storage"), true, false),
+                false,
+            )
+            .with_release_test_result(GuestTestResult::new(0, String::new(), String::new()));
 
-        execute(request, &environment).unwrap();
+        execute(TestRelease::try_new(artifact.clone()).unwrap(), &client).unwrap();
 
-        assert_eq!(environment.state.get(), TestState::Completed);
+        assert_eq!(client.container_state(), VmContainerState::Running);
+        assert!(client.storage_is_golden());
+        assert_eq!(client.staged_artifact(), Some(artifact));
+    }
+
+    #[test]
+    fn release_test_maps_guest_output_into_its_error() {
+        let directory = TempDir::new().unwrap();
+        let artifact = directory.path().join("app.exe");
+        fs::write(&artifact, "binary").unwrap();
+        let client = TestVmClient::new(VmContainerState::Stopped)
+            .with_guest_ready()
+            .with_release_test_result(GuestTestResult::new(7, "out".to_owned(), "boom".to_owned()));
+
+        let error = execute(TestRelease::try_new(artifact).unwrap(), &client).unwrap_err();
+
+        assert!(matches!(
+            error,
+            TestReleaseError::GuestFailed { exit_code: 7, .. }
+        ));
+        assert!(error.to_string().contains("stdout:\nout"));
+        assert!(error.to_string().contains("stderr:\nboom"));
+    }
+
+    #[test]
+    fn release_test_times_out_while_the_guest_is_not_ready() {
+        let directory = TempDir::new().unwrap();
+        let artifact = directory.path().join("app.exe");
+        fs::write(&artifact, "binary").unwrap();
+        let client = TestVmClient::new(VmContainerState::Stopped)
+            .with_release_test_result(GuestTestResult::new(0, String::new(), String::new()));
+
+        let error = execute(TestRelease::try_new(artifact).unwrap(), &client).unwrap_err();
+
+        assert!(matches!(error, TestReleaseError::Timeout { .. }));
+        assert_eq!(client.staged_artifact(), None);
     }
 }

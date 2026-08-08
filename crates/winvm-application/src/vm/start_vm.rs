@@ -2,11 +2,9 @@ use std::path::PathBuf;
 
 use thiserror::Error;
 
-use super::ExternalError;
+use super::vm_client::{VmAcceleration, VmClient, VmClientError, VmContainerState};
 
-pub trait VmStarter {
-    fn start_vm(&self) -> Result<(), StartVmError>;
-}
+pub struct StartVm;
 
 #[derive(Debug, Error)]
 pub enum StartVmError {
@@ -17,9 +15,45 @@ pub enum StartVmError {
     NotCreated,
 
     #[error(transparent)]
-    External(#[from] ExternalError),
+    Client(#[from] VmClientError),
 }
 
-pub fn execute(vm: &impl VmStarter) -> Result<(), StartVmError> {
-    vm.start_vm()
+#[cqrsy::command]
+pub fn execute(_: StartVm, client: &impl VmClient) -> Result<(), StartVmError> {
+    if let VmAcceleration::Unavailable { path } = client.acceleration() {
+        return Err(StartVmError::KvmUnavailable { path });
+    }
+    match client.inspect()? {
+        VmContainerState::NotCreated => return Err(StartVmError::NotCreated),
+        VmContainerState::Running => {}
+        VmContainerState::Stopped | VmContainerState::Unknown => client.start()?,
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::test_support::TestVmClient;
+
+    #[test]
+    fn start_transitions_non_running_container_states_to_running() {
+        for container_state in [VmContainerState::Stopped, VmContainerState::Unknown] {
+            let client = TestVmClient::new(container_state);
+
+            execute(StartVm, &client).unwrap();
+
+            assert_eq!(client.container_state(), VmContainerState::Running);
+        }
+    }
+
+    #[test]
+    fn start_rejects_an_absent_vm() {
+        let client = TestVmClient::new(VmContainerState::NotCreated);
+
+        let error = execute(StartVm, &client).unwrap_err();
+
+        assert!(matches!(error, StartVmError::NotCreated));
+        assert_eq!(client.container_state(), VmContainerState::NotCreated);
+    }
 }

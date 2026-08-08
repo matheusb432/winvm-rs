@@ -5,6 +5,7 @@
 - `just build` writes `target/release/winvm-rs[.exe]`.
 - `just run --help` builds the release binary when needed and runs it.
 - The pinned Rust toolchain is declared in `rust-toolchain.toml`.
+- The application crate resolves cqrsy from its `v0.10.0` Git tag through GitHub SSH.
 
 ## Setup
 
@@ -32,6 +33,8 @@
 - `just test` runs workspace tests and the setup ShellSpec suite.
 - `just fmt-check` checks TOML, Rust, Markdown, and Clippy.
 - `just check` also validates application, infrastructure, and process-root dependency direction from locked Cargo metadata.
+
+The process root calls request-named cqrsy commands and queries directly. These operations own VM state decisions and depend on the application `VmClient` port. The dockur crate implements that port with external observations and effects.
 
 ## Runtime behavior
 

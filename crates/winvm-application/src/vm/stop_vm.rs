@@ -1,10 +1,8 @@
 use thiserror::Error;
 
-use super::ExternalError;
+use super::vm_client::{VmClient, VmClientError, VmContainerState};
 
-pub trait VmStopper {
-    fn stop_vm(&self) -> Result<(), StopVmError>;
-}
+pub struct StopVm;
 
 #[derive(Debug, Error)]
 pub enum StopVmError {
@@ -12,9 +10,41 @@ pub enum StopVmError {
     NotCreated,
 
     #[error(transparent)]
-    External(#[from] ExternalError),
+    Client(#[from] VmClientError),
 }
 
-pub fn execute(vm: &impl VmStopper) -> Result<(), StopVmError> {
-    vm.stop_vm()
+#[cqrsy::command]
+pub fn execute(_: StopVm, client: &impl VmClient) -> Result<(), StopVmError> {
+    match client.inspect()? {
+        VmContainerState::NotCreated => return Err(StopVmError::NotCreated),
+        VmContainerState::Running => client.stop()?,
+        VmContainerState::Stopped | VmContainerState::Unknown => {}
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::test_support::TestVmClient;
+
+    #[test]
+    fn stop_transitions_a_running_vm_to_stopped() {
+        let client = TestVmClient::new(VmContainerState::Running);
+
+        execute(StopVm, &client).unwrap();
+
+        assert_eq!(client.container_state(), VmContainerState::Stopped);
+    }
+
+    #[test]
+    fn stop_preserves_non_running_container_states() {
+        for container_state in [VmContainerState::Stopped, VmContainerState::Unknown] {
+            let client = TestVmClient::new(container_state);
+
+            execute(StopVm, &client).unwrap();
+
+            assert_eq!(client.container_state(), container_state);
+        }
+    }
 }

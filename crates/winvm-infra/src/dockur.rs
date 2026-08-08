@@ -1,19 +1,11 @@
 use std::{
     fs,
     net::{SocketAddr, TcpStream},
-    thread,
-    time::Instant,
 };
 
-use winvm_application::vm::{
-    ExternalError, VmStatus,
-    create_vm::{CreateVmError, VmCreator},
-    get_vm_status::VmStatusReader,
-    open_vm::{ViewerUrl, VmViewer},
-    send_files::{FileSender, SendFiles, SendFilesError, SendFilesOk},
-    start_vm::{StartVmError, VmStarter},
-    stop_vm::{StopVmError, VmStopper},
-    test_release::{ReleaseArtifactPath, ReleaseTestEnvironment, TestReleaseError},
+use winvm_application::vm::vm_client::{
+    GuestTestResult, ReleaseArtifact, ViewerUrl, VmAcceleration, VmClient, VmClientError,
+    VmContainerState, VmStorageObservation,
 };
 
 use self::{
@@ -25,7 +17,6 @@ mod config;
 mod docker;
 mod filesystem;
 mod guest;
-mod send_files;
 
 pub use config::{DockurConfig, ResolveDockurConfigError};
 
@@ -51,17 +42,13 @@ impl Dockur {
         }
     }
 
-    fn kvm_is_available(&self) -> bool {
-        self.config.kvm_path().exists()
-    }
-
-    fn prepare_host_directories(&self) -> Result<(), ExternalError> {
+    fn prepare_host_directories(&self) -> Result<(), VmClientError> {
         for path in [
             self.config.storage_directory(),
             self.config.shared_directory(),
             self.config.oem_directory(),
         ] {
-            fs::create_dir_all(path).map_err(|source| ExternalError::FileSystem {
+            fs::create_dir_all(path).map_err(|source| VmClientError::FileSystem {
                 action: "create",
                 path: path.to_path_buf(),
                 source,
@@ -108,46 +95,88 @@ impl Dockur {
         ]
     }
 
-    fn guest_is_ready(&self) -> bool {
+    fn probe_guest_readiness(&self) -> bool {
         let address = SocketAddr::from(([127, 0, 0, 1], self.config.rdp_port().get()));
         TcpStream::connect_timeout(&address, std::time::Duration::from_millis(250)).is_ok()
     }
+}
 
-    fn stop_for_release_test(&self) -> Result<(), TestReleaseError> {
+impl VmClient for Dockur {
+    fn acceleration(&self) -> VmAcceleration {
+        if self.config.kvm_path().exists() {
+            VmAcceleration::Available
+        } else {
+            VmAcceleration::Unavailable {
+                path: self.config.kvm_path().to_path_buf(),
+            }
+        }
+    }
+
+    fn inspect(&self) -> Result<VmContainerState, VmClientError> {
         let Some(state) = self.container_state()? else {
-            return Err(TestReleaseError::VmNotCreated);
+            return Ok(VmContainerState::NotCreated);
         };
         if state.running {
-            self.docker(&[
-                "stop".to_owned(),
-                "--time".to_owned(),
-                STOP_TIMEOUT_SECONDS.to_owned(),
-                self.config.container_name().to_owned(),
-            ])?;
+            return Ok(VmContainerState::Running);
         }
+        match state.status.as_str() {
+            "created" | "exited" => Ok(VmContainerState::Stopped),
+            _ => Ok(VmContainerState::Unknown),
+        }
+    }
+
+    fn guest_is_ready(&self) -> bool {
+        self.probe_guest_readiness()
+    }
+
+    fn provision(&self) -> Result<(), VmClientError> {
+        self.prepare_host_directories()?;
+        self.docker(&self.create_arguments())?;
         Ok(())
     }
 
-    fn ensure_golden_storage(&self) -> Result<(), TestReleaseError> {
-        if self.config.golden_directory().exists() {
-            return Ok(());
-        }
-        if !self.config.storage_directory().is_dir() {
-            return Err(TestReleaseError::StorageNotReady {
-                path: self.config.storage_directory().to_path_buf(),
-            });
-        }
+    fn start(&self) -> Result<(), VmClientError> {
+        self.docker(&["start".to_owned(), self.config.container_name().to_owned()])?;
+        Ok(())
+    }
+
+    fn stop(&self) -> Result<(), VmClientError> {
+        self.docker(&[
+            "stop".to_owned(),
+            "--time".to_owned(),
+            STOP_TIMEOUT_SECONDS.to_owned(),
+            self.config.container_name().to_owned(),
+        ])?;
+        Ok(())
+    }
+
+    fn configured_shared_directory(&self) -> &std::path::Path {
+        self.config.shared_directory()
+    }
+
+    fn discover_shared_directory(&self) -> Result<Option<std::path::PathBuf>, VmClientError> {
+        self.discover_container_shared_directory()
+    }
+
+    fn storage_observation(&self) -> VmStorageObservation {
+        VmStorageObservation::new(
+            self.config.storage_directory().to_path_buf(),
+            self.config.storage_directory().is_dir(),
+            self.config.golden_directory().is_dir(),
+        )
+    }
+
+    fn seed_golden_storage(&self) -> Result<(), VmClientError> {
         copy_directory(
             self.config.storage_directory(),
             self.config.golden_directory(),
         )
-        .map_err(|error| TestReleaseError::External(error.into_external()))
     }
 
-    fn reset_storage_from_golden(&self) -> Result<(), TestReleaseError> {
+    fn restore_golden_storage(&self) -> Result<(), VmClientError> {
         if self.config.storage_directory().exists() {
             fs::remove_dir_all(self.config.storage_directory()).map_err(|source| {
-                ExternalError::FileSystem {
+                VmClientError::FileSystem {
                     action: "remove",
                     path: self.config.storage_directory().to_path_buf(),
                     source,
@@ -158,172 +187,24 @@ impl Dockur {
             self.config.golden_directory(),
             self.config.storage_directory(),
         )
-        .map_err(|error| TestReleaseError::External(error.into_external()))
     }
 
-    fn wait_until_ready(&self) -> Result<(), TestReleaseError> {
-        let timeout = self.config.readiness_timeout();
-        let deadline = Instant::now() + timeout;
-        loop {
-            if self.get_vm_status()? == VmStatus::Running {
-                return Ok(());
-            }
-            let now = Instant::now();
-            if now >= deadline {
-                return Err(TestReleaseError::Timeout {
-                    message: format!(
-                        "Windows guest did not become RDP-ready within {} seconds",
-                        timeout.as_secs()
-                    ),
-                });
-            }
-            thread::sleep(
-                deadline
-                    .saturating_duration_since(now)
-                    .min(std::time::Duration::from_secs(2)),
-            );
-        }
-    }
-}
-
-impl VmCreator for Dockur {
-    fn create_vm(&self) -> Result<(), CreateVmError> {
-        if !self.kvm_is_available() {
-            return Err(CreateVmError::KvmUnavailable {
-                path: self.config.kvm_path().to_path_buf(),
-            });
-        }
-        if self.container_state()?.is_some() {
-            return Err(CreateVmError::AlreadyExists);
-        }
-        self.prepare_host_directories()?;
-        self.docker(&self.create_arguments())?;
-        Ok(())
-    }
-}
-
-impl VmStarter for Dockur {
-    fn start_vm(&self) -> Result<(), StartVmError> {
-        if !self.kvm_is_available() {
-            return Err(StartVmError::KvmUnavailable {
-                path: self.config.kvm_path().to_path_buf(),
-            });
-        }
-        let Some(state) = self.container_state()? else {
-            return Err(StartVmError::NotCreated);
-        };
-        if !state.running {
-            self.docker(&["start".to_owned(), self.config.container_name().to_owned()])?;
-        }
-        Ok(())
-    }
-}
-
-impl VmStopper for Dockur {
-    fn stop_vm(&self) -> Result<(), StopVmError> {
-        let Some(state) = self.container_state()? else {
-            return Err(StopVmError::NotCreated);
-        };
-        if state.running {
-            self.docker(&[
-                "stop".to_owned(),
-                "--time".to_owned(),
-                STOP_TIMEOUT_SECONDS.to_owned(),
-                self.config.container_name().to_owned(),
-            ])?;
-        }
-        Ok(())
-    }
-}
-
-impl VmStatusReader for Dockur {
-    fn get_vm_status(&self) -> Result<VmStatus, ExternalError> {
-        let Some(state) = self.container_state()? else {
-            return Ok(VmStatus::NotCreated);
-        };
-        if state.running {
-            return if self.guest_is_ready() {
-                Ok(VmStatus::Running)
-            } else {
-                Ok(VmStatus::Provisioning)
-            };
-        }
-        match state.status.as_str() {
-            "created" | "exited" => Ok(VmStatus::Stopped),
-            _ => Ok(VmStatus::Unknown),
-        }
-    }
-}
-
-impl ReleaseTestEnvironment for Dockur {
-    fn validate_release_artifact(
-        &self,
-        artifact: &ReleaseArtifactPath,
-    ) -> Result<(), TestReleaseError> {
-        if !artifact.as_path().is_file() {
-            return Err(TestReleaseError::ArtifactNotFound {
-                path: artifact.as_path().to_path_buf(),
-            });
-        }
-        Ok(())
-    }
-
-    fn validate_release_test_host(&self) -> Result<(), TestReleaseError> {
-        if !self.kvm_is_available() {
-            return Err(TestReleaseError::KvmUnavailable {
-                path: self.config.kvm_path().to_path_buf(),
-            });
-        }
-        Ok(())
-    }
-
-    fn ensure_release_test_vm_exists(&self) -> Result<(), TestReleaseError> {
-        if self.container_state()?.is_none() {
-            return Err(TestReleaseError::VmNotCreated);
-        }
-        Ok(())
-    }
-
-    fn stop_release_test_vm(&self) -> Result<(), TestReleaseError> {
-        self.stop_for_release_test()
-    }
-
-    fn reset_release_test_storage(&self) -> Result<(), TestReleaseError> {
-        self.ensure_golden_storage()?;
-        self.reset_storage_from_golden()
-    }
-
-    fn start_release_test_vm(&self) -> Result<(), TestReleaseError> {
-        self.start_vm().map_err(|error| match error {
-            StartVmError::KvmUnavailable { path } => TestReleaseError::KvmUnavailable { path },
-            StartVmError::NotCreated => TestReleaseError::VmNotCreated,
-            StartVmError::External(error) => TestReleaseError::External(error),
-        })
-    }
-
-    fn wait_for_release_test_vm(&self) -> Result<(), TestReleaseError> {
-        self.wait_until_ready()
-    }
-
-    fn stage_release_artifact(
-        &self,
-        artifact: &ReleaseArtifactPath,
-    ) -> Result<(), TestReleaseError> {
+    fn stage_release_artifact(&self, artifact: &ReleaseArtifact) -> Result<(), VmClientError> {
         self.stage_artifact(artifact)
     }
 
-    fn wait_for_release_test_result(&self) -> Result<(), TestReleaseError> {
-        self.wait_for_test_result()
+    fn read_release_test_result(&self) -> Result<Option<GuestTestResult>, VmClientError> {
+        self.read_test_result()
     }
-}
 
-impl FileSender for Dockur {
-    fn send_files(&self, request: SendFiles) -> Result<SendFilesOk, SendFilesError> {
-        self.send_files_to_shared_directory(request)
+    fn readiness_timeout(&self) -> std::time::Duration {
+        self.config.readiness_timeout()
     }
-}
 
-impl VmViewer for Dockur {
+    fn release_test_timeout(&self) -> std::time::Duration {
+        self.config.release_test_timeout()
+    }
+
     fn viewer_url(&self) -> ViewerUrl {
         ViewerUrl::localhost(self.config.web_port().get())
     }

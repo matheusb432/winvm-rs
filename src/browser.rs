@@ -1,6 +1,9 @@
 use std::process::{Command, Stdio};
 
-use winvm_application::vm::open_vm::{OpenViewerError, Viewer, ViewerUrl};
+use winvm_application::vm::{
+    open_vm::{OpenViewerError, Viewer},
+    vm_client::ViewerUrl,
+};
 
 pub(super) struct SystemViewer;
 

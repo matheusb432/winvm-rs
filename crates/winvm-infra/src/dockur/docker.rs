@@ -1,11 +1,11 @@
 use std::{io, path::PathBuf, process::Command};
 
 use serde::Deserialize;
-use winvm_application::vm::ExternalError;
+use winvm_application::vm::vm_client::VmClientError;
 
 use super::Dockur;
 
-pub(super) trait DockerRunner {
+pub(super) trait DockerRunner: Send + Sync {
     fn run(&self, arguments: &[String]) -> io::Result<CommandOutput>;
 }
 
@@ -58,37 +58,37 @@ struct DockerMount {
 }
 
 impl Dockur {
-    pub(super) fn docker(&self, arguments: &[String]) -> Result<CommandOutput, ExternalError> {
+    pub(super) fn docker(&self, arguments: &[String]) -> Result<CommandOutput, VmClientError> {
         let output = self.docker_raw(arguments)?;
         if output.is_success() {
             Ok(output)
         } else {
-            Err(ExternalError::Command {
+            Err(VmClientError::Command {
                 message: command_failure(arguments, &output),
             })
         }
     }
 
-    fn docker_raw(&self, arguments: &[String]) -> Result<CommandOutput, ExternalError> {
+    fn docker_raw(&self, arguments: &[String]) -> Result<CommandOutput, VmClientError> {
         self.docker.run(arguments).map_err(|source| {
             if source.kind() == io::ErrorKind::NotFound {
-                ExternalError::ToolUnavailable {
+                VmClientError::ToolUnavailable {
                     tool: "docker",
                     source,
                 }
             } else {
-                ExternalError::Command {
+                VmClientError::Command {
                     message: format!("failed to run docker: {source}"),
                 }
             }
         })
     }
 
-    pub(super) fn container_state(&self) -> Result<Option<DockerState>, ExternalError> {
+    pub(super) fn container_state(&self) -> Result<Option<DockerState>, VmClientError> {
         Ok(self.container_inspect()?.map(|container| container.state))
     }
 
-    fn container_inspect(&self) -> Result<Option<DockerInspect>, ExternalError> {
+    fn container_inspect(&self) -> Result<Option<DockerInspect>, VmClientError> {
         let arguments = vec![
             "inspect".to_owned(),
             "--type".to_owned(),
@@ -100,37 +100,40 @@ impl Dockur {
             if is_missing_container(&output) {
                 return Ok(None);
             }
-            return Err(ExternalError::Command {
+            return Err(VmClientError::Command {
                 message: command_failure(&arguments, &output),
             });
         }
 
         let inspections: Vec<DockerInspect> =
-            serde_json::from_str(&output.stdout).map_err(|source| ExternalError::Command {
+            serde_json::from_str(&output.stdout).map_err(|source| VmClientError::Command {
                 message: format!("failed to parse docker inspect output: {source}"),
             })?;
         let mut inspections = inspections.into_iter();
         let Some(inspection) = inspections.next() else {
-            return Err(ExternalError::Command {
+            return Err(VmClientError::Command {
                 message: "docker inspect returned no containers".to_owned(),
             });
         };
         if inspections.next().is_some() {
-            return Err(ExternalError::Command {
+            return Err(VmClientError::Command {
                 message: "docker inspect returned multiple containers for one name".to_owned(),
             });
         }
         Ok(Some(inspection))
     }
 
-    pub(super) fn discover_container_shared_directory(&self) -> Option<PathBuf> {
-        self.container_inspect()
-            .ok()
-            .flatten()?
+    pub(super) fn discover_container_shared_directory(
+        &self,
+    ) -> Result<Option<PathBuf>, VmClientError> {
+        let Some(container) = self.container_inspect()? else {
+            return Ok(None);
+        };
+        Ok(container
             .mounts
             .into_iter()
             .find(|mount| mount.destination == "/shared")
-            .map(|mount| mount.source)
+            .map(|mount| mount.source))
     }
 }
 

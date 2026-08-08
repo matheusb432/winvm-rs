@@ -8,9 +8,13 @@ use browser::SystemViewer;
 use clap::Parser;
 use cli::{Cli, Command};
 use winvm_application::vm::{
-    VmStatus, create_vm, get_vm_status, open_vm,
+    VmStatus,
+    create_vm::{self, CreateVm},
+    get_vm_status::{self, GetVmStatus},
+    open_vm::{self, OpenVm},
     send_files::{self, ExistingDestinationPolicy, SendFiles},
-    start_vm, stop_vm,
+    start_vm::{self, StartVm},
+    stop_vm::{self, StopVm},
     test_release::{self, TestRelease},
 };
 use winvm_infra::dockur::{Dockur, DockurConfig};
@@ -27,12 +31,12 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<()> {
     match cli.command {
-        Command::Create => create_vm::execute(&configured_vm()?)?,
-        Command::Up => start_vm::execute(&configured_vm()?)?,
-        Command::Down => stop_vm::execute(&configured_vm()?)?,
+        Command::Create => create_vm::execute(CreateVm, &configured_vm()?)?,
+        Command::Up => start_vm::execute(StartVm, &configured_vm()?)?,
+        Command::Down => stop_vm::execute(StopVm, &configured_vm()?)?,
         Command::Status => println!(
             "{}",
-            status_label(get_vm_status::execute(&configured_vm()?)?)
+            status_label(get_vm_status::execute(GetVmStatus, &configured_vm()?)?)
         ),
         Command::Test { artifact } => {
             let request = TestRelease::try_new(artifact)?;
@@ -51,7 +55,7 @@ fn run(cli: Cli) -> Result<()> {
             }
             println!("guest root: {}", send_files::SendFilesOk::guest_root());
         }
-        Command::Open => open_vm::execute(&configured_vm()?, &SystemViewer)?,
+        Command::Open => open_vm::execute(OpenVm, &configured_vm()?, &SystemViewer)?,
     }
     Ok(())
 }

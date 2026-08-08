@@ -2,11 +2,11 @@
 
 `winvm-rs` spins up a lean Windows 11 VM from Linux for testing desktop release builds. It wraps [dockur/windows](https://github.com/dockur/windows) through Docker and KVM, with Windows 11 LTSC as the default edition.
 
-The CLI supports `create`, `up`, `down`, `status`, `test`, `send`, and `open`. Request-named application operations own the use cases. The dockur adapter owns Docker, host storage, shared-folder transfer, and the guest runner.
+The CLI supports `create`, `up`, `down`, `status`, `test`, `send`, and `open`. Request-named cqrsy commands and queries own lifecycle decisions, release sequencing, and file-transfer policy. The dockur adapter implements one application-facing `VmClient` port for Docker, host storage, readiness, shared-directory discovery, and the guest protocol.
 
 ## Requirements
 
-Development requires `just`, Rust, ShellSpec, taplo, and rumdl. Runtime VM commands also require Docker and `/dev/kvm`. Ubuntu 24.04 is the primary host. Windows 11 through Git Bash or MSYS2 is the secondary target.
+Development requires `just`, Rust, ShellSpec, taplo, rumdl, and GitHub SSH access for the tagged cqrsy dependency. Runtime VM commands also require Docker and `/dev/kvm`. Ubuntu 24.04 is the primary host. Windows 11 through Git Bash or MSYS2 is the secondary target.
 
 Set up repository-local tools and generated integration links:
 
@@ -71,8 +71,8 @@ winvm-rs open
 ## Workspace layout
 
 - `src/` is the CLI process root: clap parsing, dispatch, presentation, browser launch, and exit codes.
-- `crates/winvm-application/` owns VM operations, typed requests and results, caller-relevant errors, and lifecycle decisions.
-- `crates/winvm-infra/` owns dockur configuration and concrete Docker, filesystem, socket, and guest-runner effects.
+- `crates/winvm-application/` owns cqrsy VM operations, typed requests and results, caller-relevant errors, lifecycle and transfer decisions, and `VmClient`.
+- `crates/winvm-infra/` owns dockur configuration and the concrete `VmClient` implementation over Docker, filesystem, socket, and guest-runner effects.
 - `tests/cli.rs` verifies the executable's help, output, filesystem behavior, diagnostics, and exit codes.
 - `xtask/` owns build, verification, test, run, install, and architecture automation.
 - `scripts/` and `spec/` contain the remaining portable setup shell seam and its ShellSpec coverage.

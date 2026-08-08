@@ -1,12 +1,12 @@
 # winvm-rs
 
-`winvm-rs` is a standalone Rust CLI: a thin wrapper that spins up a lean Windows 11 VM from Linux for testing release builds of desktop apps (e.g. wne). The VM backend is **dockur/windows** (Docker + KVM, Win11 LTSC; ADR-0001). The process root exposes `create`/`up`/`down`/`status`/`test`/`send`/`open`, request-named application operations own those use cases, and the dockur infrastructure adapter drives Docker, host-side golden storage reset, `/shared` artifact staging, and passive shared-folder sends.
+`winvm-rs` is a standalone Rust CLI: a thin wrapper that spins up a lean Windows 11 VM from Linux for testing release builds of desktop apps (e.g. wne). The VM backend is **dockur/windows** (Docker + KVM, Win11 LTSC; ADR-0001). The process root exposes `create`/`up`/`down`/`status`/`test`/`send`/`open`, cqrsy application operations own those use cases, and the dockur infrastructure adapter supplies VM observations and effects through `VmClient`.
 
 ## Architecture
 
 - `src/cli.rs` is the single clap-derive source for help, version, and validation. `src/main.rs` is the process root: it resolves concrete infrastructure, calls one application operation per command, renders output, and maps failures to exit code 1. `src/browser.rs` is the host-viewer adapter.
-- `crates/winvm-application/src/vm/` owns request-named operations, typed requests/results/errors, VM status vocabulary, and the `open` lifecycle decision. It has no infrastructure or process-root dependencies.
-- `crates/winvm-infra/src/dockur/` owns configuration resolution, Docker CLI protocol, host filesystem effects, the OEM guest runner, release-test execution, and shared-folder transfer.
+- `crates/winvm-application/src/vm/` owns request-named cqrsy commands and queries, typed requests/results/errors, VM lifecycle and release-test decisions, shared-folder transfer policy, and the application-facing `VmClient` port. It has no infrastructure or process-root dependencies.
+- `crates/winvm-infra/src/dockur/` owns configuration resolution and the concrete `VmClient` adapter: Docker CLI protocol, host storage effects, readiness probes, shared-directory discovery, and the OEM guest protocol.
 - `xtask/src/architecture.rs` enforces package dependency direction from locked Cargo metadata: application cannot depend on infrastructure or process roots, and infrastructure cannot depend on the process root.
 
 ## Exit Codes
@@ -17,7 +17,7 @@
 | 1 | unexpected/internal (any `Err` from `run`) |
 | 2 | usage/bad args (emitted by clap) |
 
-`run` returns `Ok(code)` for success codes; keep 0/1/2 stable as the tool grows.
+`run` returns `Ok(())` for success. The process root maps application errors to 1, while clap emits 2 for invalid usage; keep 0/1/2 stable as the tool grows.
 
 ## Maintenance
 

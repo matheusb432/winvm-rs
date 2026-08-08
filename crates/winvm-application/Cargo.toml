@@ -5,7 +5,11 @@ edition = "2024"
 publish = false
 
 [dependencies]
+cqrsy = { git = "ssh://git@github.com/matheusb432/cqrsy.git", tag = "v0.10.0" }
 thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3.27.0"
 
 [lints]
 workspace = true

@@ -1,14 +1,11 @@
-use std::{fs, thread, time::Instant};
+use std::fs;
 
-use winvm_application::vm::{
-    ExternalError,
-    test_release::{ReleaseArtifactPath, TestReleaseError},
-};
+use winvm_application::vm::vm_client::{GuestTestResult, ReleaseArtifact, VmClientError};
 
 use super::{Dockur, JOB_DIRECTORY, filesystem::write_file};
 
 impl Dockur {
-    pub(super) fn write_oem_runner(&self) -> Result<(), ExternalError> {
+    pub(super) fn write_oem_runner(&self) -> Result<(), VmClientError> {
         let install = [
             "@echo off",
             "setlocal EnableExtensions",
@@ -49,15 +46,12 @@ impl Dockur {
         )
     }
 
-    pub(super) fn stage_artifact(
-        &self,
-        artifact: &ReleaseArtifactPath,
-    ) -> Result<(), TestReleaseError> {
+    pub(super) fn stage_artifact(&self, artifact: &ReleaseArtifact) -> Result<(), VmClientError> {
         let artifact_path = artifact.as_path();
         let file_name = artifact.file_name();
         let root = self.config.shared_directory().join(JOB_DIRECTORY);
         let artifact_directory = root.join("artifact");
-        fs::create_dir_all(&artifact_directory).map_err(|source| ExternalError::FileSystem {
+        fs::create_dir_all(&artifact_directory).map_err(|source| VmClientError::FileSystem {
             action: "create",
             path: artifact_directory.clone(),
             source,
@@ -71,7 +65,7 @@ impl Dockur {
         ] {
             let stale_path = root.join(stale_name);
             if stale_path.exists() {
-                fs::remove_file(&stale_path).map_err(|source| ExternalError::FileSystem {
+                fs::remove_file(&stale_path).map_err(|source| VmClientError::FileSystem {
                     action: "remove",
                     path: stale_path,
                     source,
@@ -80,7 +74,7 @@ impl Dockur {
         }
 
         let destination = artifact_directory.join(file_name);
-        fs::copy(artifact_path, &destination).map_err(|source| ExternalError::FileSystem {
+        fs::copy(artifact_path, &destination).map_err(|source| VmClientError::FileSystem {
             action: "copy",
             path: artifact_path.to_path_buf(),
             source,
@@ -102,67 +96,49 @@ impl Dockur {
         Ok(())
     }
 
-    pub(super) fn wait_for_test_result(&self) -> Result<(), TestReleaseError> {
+    pub(super) fn read_test_result(&self) -> Result<Option<GuestTestResult>, VmClientError> {
         let root = self.config.shared_directory().join(JOB_DIRECTORY);
         let exit_code_path = root.join("exit-code.txt");
-        let timeout = self.config.release_test_timeout();
-        let deadline = Instant::now() + timeout;
-        loop {
-            if exit_code_path.exists() {
-                let code = fs::read_to_string(&exit_code_path).map_err(|source| {
-                    ExternalError::FileSystem {
-                        action: "read",
-                        path: exit_code_path.clone(),
-                        source,
-                    }
-                })?;
-                let exit_code =
-                    code.trim()
-                        .parse::<i32>()
-                        .map_err(|source| ExternalError::Command {
-                            message: format!(
-                                "invalid guest exit code in {}: {source}",
-                                exit_code_path.display()
-                            ),
-                        })?;
-                if exit_code == 0 {
-                    return Ok(());
-                }
-                let stderr = read_optional_output(&root.join("stderr.txt"))?;
-                let stdout = read_optional_output(&root.join("stdout.txt"))?;
-                return Err(TestReleaseError::GuestFailed {
-                    exit_code,
-                    stdout,
-                    stderr,
+        let code = match fs::read_to_string(&exit_code_path) {
+            Ok(code) => code,
+            Err(source) if source.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(source) => {
+                return Err(VmClientError::FileSystem {
+                    action: "read",
+                    path: exit_code_path,
+                    source,
                 });
             }
-            let now = Instant::now();
-            if now >= deadline {
-                return Err(TestReleaseError::Timeout {
-                    message: format!(
-                        "guest test runner did not write exit-code.txt within {} seconds",
-                        timeout.as_secs()
-                    ),
-                });
-            }
-            thread::sleep(
-                deadline
-                    .saturating_duration_since(now)
-                    .min(std::time::Duration::from_secs(1)),
-            );
-        }
+        };
+        let exit_code = code
+            .trim()
+            .parse::<i32>()
+            .map_err(|source| VmClientError::Command {
+                message: format!(
+                    "invalid guest exit code in {}: {source}",
+                    exit_code_path.display()
+                ),
+            })?;
+        let (stdout, stderr) = if exit_code == 0 {
+            (String::new(), String::new())
+        } else {
+            (
+                read_optional_output(&root.join("stdout.txt"))?,
+                read_optional_output(&root.join("stderr.txt"))?,
+            )
+        };
+        Ok(Some(GuestTestResult::new(exit_code, stdout, stderr)))
     }
 }
 
-fn read_optional_output(path: &std::path::Path) -> Result<String, TestReleaseError> {
+fn read_optional_output(path: &std::path::Path) -> Result<String, VmClientError> {
     match fs::read_to_string(path) {
         Ok(output) => Ok(output),
         Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(source) => Err(ExternalError::FileSystem {
+        Err(source) => Err(VmClientError::FileSystem {
             action: "read",
             path: path.to_path_buf(),
             source,
-        }
-        .into()),
+        }),
     }
 }
