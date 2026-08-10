@@ -1,5 +1,5 @@
 use anyhow::Result;
-use xtk_test::{Run, Test, surface};
+use xtk_test::{OutputPath, Run, Test, surface};
 
 use crate::{
     cli::{TestArguments, TestCommand},
@@ -49,6 +49,7 @@ pub(super) fn run(arguments: &TestArguments) -> Result<()> {
     Run::try_new(selection.scope(), tests)?
         .verbose(arguments.verbose)
         .json(arguments.json)
+        .output_path(OutputPath::default())
         .execute()?;
     Ok(())
 }
