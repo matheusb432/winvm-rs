@@ -24,9 +24,6 @@ pub enum OpenViewerError {
         #[source]
         source: io::Error,
     },
-
-    #[error("browser launcher exited with status {status}")]
-    Failed { status: std::process::ExitStatus },
 }
 
 #[derive(Debug, Error)]
