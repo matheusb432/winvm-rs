@@ -1,5 +1,5 @@
 use anyhow::Result;
-use xtk_test::{OutputPath, Run, Test, surface};
+use xtk_test::{OutputPath, Run, Test, TestCountDiscovery, surface};
 
 use crate::{
     cli::{TestArguments, TestCommand},
@@ -36,13 +36,14 @@ pub(super) fn run(arguments: &TestArguments) -> Result<()> {
     }
 
     let selection = TestSelection::from_cargo_arguments(&arguments.cargo_args);
-    let mut tests =
-        vec![
-            Test::try_new("cargo", surface::CARGO, "cargo")?.args(cargo_test_arguments(
+    let mut tests = vec![
+        Test::try_new("cargo", surface::CARGO, "cargo")?
+            .args(cargo_test_arguments(
                 arguments.verbose,
                 &arguments.cargo_args,
-            )),
-        ];
+            ))
+            .test_count_discovery(TestCountDiscovery::CARGO_TEST_HARNESS),
+    ];
     if selection == TestSelection::Repository {
         tests.push(Test::try_new("shellspec", surface::OPAQUE, "shellspec")?);
     }
