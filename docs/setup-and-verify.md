@@ -5,7 +5,7 @@
 - `just build` writes `target/release/winvm-rs[.exe]`.
 - `just run --help` invokes the release profile through Cargo, which builds only when needed.
 - The pinned Rust toolchain is declared in `rust-toolchain.toml`.
-- The application crate resolves cqrsy from its `v0.10.0` Git tag through GitHub SSH. The xtask resolves xtk-test from its `v0.8.2` Git tag through the same transport.
+- The application crate resolves cqrsy from its `v0.10.0` Git tag through GitHub SSH. The xtask resolves xtk-test from its `v0.9.0` Git tag through the same transport.
 
 ## Setup
 
