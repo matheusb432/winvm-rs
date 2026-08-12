@@ -41,8 +41,40 @@ impl SendSourcePath {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SendSources {
-    Default,
-    Explicit(Vec<SendSourcePath>),
+    DefaultDirectory(DefaultSendDirectory),
+    Explicit(ExplicitSendSources),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DefaultSendDirectory(PathBuf);
+
+impl DefaultSendDirectory {
+    fn try_new(path: PathBuf) -> Result<Self, SendFilesError> {
+        if !path.is_absolute() {
+            return Err(SendFilesError::DefaultSourceNotAbsolute { path });
+        }
+        Ok(Self(path))
+    }
+
+    fn as_path(&self) -> &Path {
+        &self.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ExplicitSendSources(Vec<SendSourcePath>);
+
+impl ExplicitSendSources {
+    fn try_from_paths(paths: Vec<PathBuf>) -> Result<Self, SendFilesError> {
+        if paths.is_empty() {
+            return Err(SendFilesError::ExplicitSourcesEmpty);
+        }
+        paths
+            .into_iter()
+            .map(SendSourcePath::try_new)
+            .collect::<Result<Vec<_>, _>>()
+            .map(Self)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -52,35 +84,24 @@ pub struct SendFiles {
 }
 
 impl SendFiles {
-    pub const DEFAULT_SOURCE_DIRECTORY: &'static str = "shared-vm";
+    pub fn try_from_default_directory(
+        path: PathBuf,
+        destination_policy: ExistingDestinationPolicy,
+    ) -> Result<Self, SendFilesError> {
+        Ok(Self {
+            sources: SendSources::DefaultDirectory(DefaultSendDirectory::try_new(path)?),
+            destination_policy,
+        })
+    }
 
     pub fn try_from_paths(
         paths: Vec<PathBuf>,
         destination_policy: ExistingDestinationPolicy,
     ) -> Result<Self, SendFilesError> {
-        let sources = if paths.is_empty() {
-            SendSources::Default
-        } else {
-            SendSources::Explicit(
-                paths
-                    .into_iter()
-                    .map(SendSourcePath::try_new)
-                    .collect::<Result<Vec<_>, _>>()?,
-            )
-        };
         Ok(Self {
-            sources,
+            sources: SendSources::Explicit(ExplicitSendSources::try_from_paths(paths)?),
             destination_policy,
         })
-    }
-
-    #[must_use]
-    pub fn into_parts(self) -> (Option<Vec<SendSourcePath>>, ExistingDestinationPolicy) {
-        let sources = match self.sources {
-            SendSources::Default => None,
-            SendSources::Explicit(sources) => Some(sources),
-        };
-        (sources, self.destination_policy)
     }
 }
 
@@ -177,6 +198,12 @@ impl SendFilesOk {
 
 #[derive(Debug, Error)]
 pub enum SendFilesError {
+    #[error("default send folder must use an absolute path: {}", path.display())]
+    DefaultSourceNotAbsolute { path: PathBuf },
+
+    #[error("explicit send requires at least one source path")]
+    ExplicitSourcesEmpty,
+
     #[error("send source not found: {}", path.display())]
     SourceNotFound { path: PathBuf },
 
@@ -206,10 +233,13 @@ pub enum SendFilesError {
 
 #[cqrsy::command]
 pub fn execute(request: SendFiles, client: &impl VmClient) -> Result<SendFilesOk, SendFilesError> {
-    let (explicit_sources, destination_policy) = request.into_parts();
-    let sources = match explicit_sources {
-        Some(sources) => sources,
-        None => default_sources(Path::new(SendFiles::DEFAULT_SOURCE_DIRECTORY))?,
+    let SendFiles {
+        sources,
+        destination_policy,
+    } = request;
+    let sources = match sources {
+        SendSources::DefaultDirectory(directory) => default_sources(directory.as_path())?,
+        SendSources::Explicit(sources) => sources.0,
     };
     // Sending remains available offline when Docker discovery fails.
     let shared_directory = client
@@ -411,25 +441,48 @@ mod tests {
     use crate::vm::{test_support::TestVmClient, vm_client::VmContainerState};
 
     #[test]
-    fn empty_transport_paths_select_the_default_source_directory() {
-        let request =
-            SendFiles::try_from_paths(Vec::new(), ExistingDestinationPolicy::RefreshFiles).unwrap();
+    fn default_source_directory_must_be_absolute() {
+        let error = SendFiles::try_from_default_directory(
+            PathBuf::from("shared-vm"),
+            ExistingDestinationPolicy::RefreshFiles,
+        )
+        .unwrap_err();
 
-        assert_eq!(request.into_parts().0, None);
+        assert!(matches!(
+            error,
+            SendFilesError::DefaultSourceNotAbsolute { .. }
+        ));
     }
 
     #[test]
-    fn explicit_transport_paths_are_domain_typed() {
-        let request = SendFiles::try_from_paths(
-            vec![PathBuf::from("dist/app.exe")],
-            ExistingDestinationPolicy::Replace,
+    fn explicit_source_paths_cannot_be_empty() {
+        let error = SendFiles::try_from_paths(Vec::new(), ExistingDestinationPolicy::RefreshFiles)
+            .unwrap_err();
+
+        assert!(matches!(error, SendFilesError::ExplicitSourcesEmpty));
+    }
+
+    #[test]
+    fn send_reads_default_sources_from_the_request_directory() {
+        let directory = TempDir::new().unwrap();
+        let source_directory = directory.path().join("static-shared-vm");
+        let shared = directory.path().join("shared");
+        fs::create_dir_all(&source_directory).unwrap();
+        fs::write(source_directory.join("hello.txt"), "hello").unwrap();
+        let client = TestVmClient::new(VmContainerState::NotCreated)
+            .with_shared_directories(shared.clone(), None);
+        let request = SendFiles::try_from_default_directory(
+            source_directory,
+            ExistingDestinationPolicy::RefreshFiles,
         )
         .unwrap();
 
-        let (sources, destination_policy) = request.into_parts();
-        let sources = sources.unwrap();
-        assert_eq!(sources[0].as_path(), Path::new("dist/app.exe"));
-        assert_eq!(destination_policy, ExistingDestinationPolicy::Replace);
+        execute(request, &client).unwrap();
+
+        assert_eq!(
+            fs::read_to_string(shared.join("hello.txt")).unwrap(),
+            "hello"
+        );
     }
 
     #[test]

@@ -32,7 +32,7 @@ Install or refresh the executable with `just install` or `just update`. Remove i
 
 ## Configuration
 
-Configuration precedence is `WINVM_RS_*` environment variables, then `winvm-rs.toml`, then defaults. Defaults are Windows 11 LTSC (`VERSION=11l`), 4 GiB RAM, 2 CPUs, a 64 GiB disk, and state under `.winvm-rs/`.
+Runtime configuration precedence is `WINVM_RS_*` environment variables, then the repository-root `winvm-rs.toml`, then defaults. Defaults are Windows 11 LTSC (`VERSION=11l`), 4 GiB RAM, 2 CPUs, a 64 GiB disk, and state under the repository-root `.winvm-rs/` directory.
 
 ```toml
 version = "11l"
@@ -50,7 +50,9 @@ readiness_timeout_secs = 300
 test_timeout_secs = 3600
 ```
 
-Every numeric resource, port, and timeout must be non-zero. Relative paths resolve against the process working directory. State paths must identify entries below a filesystem root, cannot contain `..`, and cannot overlap one another. Supported environment overrides use the `WINVM_RS_` prefix; `WINVM_RS_CONFIG` selects a different TOML file.
+Every numeric resource, port, and timeout must be non-zero. Relative runtime configuration paths resolve against the repository root embedded at compile time. State paths must identify entries below a filesystem root, cannot contain `..`, and cannot overlap one another. Supported environment overrides use the `WINVM_RS_` prefix; `WINVM_RS_CONFIG` selects a different TOML file.
+
+`SHARED_VM_PATH` is a compile-time environment variable and must contain an absolute path. The repository `.cargo/config.toml` sets its portable default to this checkout's `shared-vm/` directory. Cargo builds that do not discover the repository config must export `SHARED_VM_PATH`; compilation fails with a configuration diagnostic when it is absent.
 
 ## VM lifecycle
 
@@ -65,7 +67,7 @@ winvm-rs down
 winvm-rs open
 ```
 
-`send [--force] [paths]...` copies regular files and directories into the VM shared root without starting the VM. With no paths, it sends the contents of `shared-vm/`. It uses the live container's `/shared` bind source when discoverable and otherwise uses the configured shared directory. Existing files refresh in place; replacing directories or changing a destination's type requires `--force`.
+`send [--force] [paths]...` copies regular files and directories into the VM shared root without starting the VM. With no paths, it sends the contents of the directory compiled from `SHARED_VM_PATH`, independent of the invocation directory. Explicit paths remain caller-provided paths. The command uses the live container's `/shared` bind source when discoverable and otherwise uses the configured shared directory. Existing files refresh in place; replacing directories or changing a destination's type requires `--force`.
 
 `test <artifact>` stops the VM, seeds or restores golden storage, starts the VM, waits for RDP readiness, stages the artifact under `/shared`, and observes the guest runner's exit code and output. Artifact names containing Windows batch metacharacters are rejected before any backend work.
 

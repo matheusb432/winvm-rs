@@ -1,4 +1,4 @@
-use std::fs;
+use std::{fs, path::Path};
 
 use assert_cmd::Command;
 use predicates::str::contains;
@@ -25,6 +25,10 @@ fn winvm() -> Command {
     ] {
         cmd.env_remove(key);
     }
+    cmd.env(
+        "WINVM_RS_CONFIG",
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/default-config.toml"),
+    );
     cmd
 }
 
@@ -38,6 +42,17 @@ fn isolated_winvm() -> std::io::Result<(Command, TempDir)> {
 #[test]
 fn version_flag_succeeds() {
     winvm().arg("--version").assert().success();
+}
+
+#[test]
+fn compiled_shared_vm_path_is_absolute() {
+    assert!(
+        Path::new(env!(
+            "SHARED_VM_PATH",
+            "SHARED_VM_PATH must be set at compile time to the shared-vm directory"
+        ))
+        .is_absolute()
+    );
 }
 
 #[test]
@@ -129,27 +144,30 @@ fn send_copies_file_and_prints_guest_location_without_backend_work() {
 }
 
 #[test]
-fn send_without_paths_copies_shared_vm_contents() {
+fn send_without_paths_ignores_the_working_directory() {
     let directory = TempDir::new().unwrap();
-    let default_dir = directory.path().join("shared-vm");
-    fs::create_dir_all(&default_dir).unwrap();
-    fs::write(default_dir.join("hello.txt"), "hello").unwrap();
+    let working_directory_source = directory.path().join("shared-vm");
+    fs::create_dir_all(&working_directory_source).unwrap();
     let shared = directory.path().join("shared");
+    fs::write(&shared, "block destination writes").unwrap();
 
-    winvm()
+    let output = winvm()
         .arg("send")
         .current_dir(directory.path())
         .env("WINVM_RS_SHARED_DIR", &shared)
         .env("PATH", "")
-        .assert()
-        .success()
-        .stdout(contains("sent hello.txt -> Desktop\\Shared\\hello.txt"));
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8(output.stderr).unwrap();
 
-    assert_eq!(
-        fs::read_to_string(shared.join("hello.txt")).unwrap(),
-        "hello"
+    assert_eq!(output.status.code(), Some(1));
+    assert!(!stderr.contains(&working_directory_source.display().to_string()));
+    assert!(
+        stderr.contains(env!(
+            "SHARED_VM_PATH",
+            "SHARED_VM_PATH must be set at compile time to the shared-vm directory"
+        )) || stderr.contains(&shared.display().to_string())
     );
-    assert!(!shared.join("shared-vm").exists());
 }
 
 #[test]

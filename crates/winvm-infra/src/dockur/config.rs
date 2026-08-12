@@ -72,8 +72,36 @@ enum WindowsVersion {
     Custom(String),
 }
 
-impl Default for DockurConfig {
-    fn default() -> Self {
+#[derive(Debug)]
+struct ConfigurationRoot(PathBuf);
+
+impl ConfigurationRoot {
+    fn try_new(path: PathBuf) -> Result<Self, ResolveDockurConfigError> {
+        if !path.is_absolute() {
+            return Err(ResolveDockurConfigError::InvalidValue {
+                name: "configuration_root",
+                value: path.display().to_string(),
+                reason: "configuration root must use an absolute path",
+            });
+        }
+        Ok(Self(path))
+    }
+
+    fn join(&self, path: impl AsRef<Path>) -> PathBuf {
+        self.0.join(path)
+    }
+
+    fn resolve(&self, path: &Path) -> PathBuf {
+        if path.is_absolute() {
+            path.to_path_buf()
+        } else {
+            self.join(path)
+        }
+    }
+}
+
+impl DockurConfig {
+    fn defaults_in(root: &ConfigurationRoot) -> Self {
         Self {
             version: WindowsVersion::Ltsc,
             ram_size: ResourceSize("4G".to_owned()),
@@ -81,10 +109,10 @@ impl Default for DockurConfig {
             disk_size: ResourceSize("64G".to_owned()),
             container_name: ContainerName("winvm-rs".to_owned()),
             directories: DockurDirectories {
-                storage: PathBuf::from(".winvm-rs/storage"),
-                shared: PathBuf::from(".winvm-rs/shared"),
-                oem: PathBuf::from(".winvm-rs/oem"),
-                golden: PathBuf::from(".winvm-rs/golden"),
+                storage: root.join(".winvm-rs/storage"),
+                shared: root.join(".winvm-rs/shared"),
+                oem: root.join(".winvm-rs/oem"),
+                golden: root.join(".winvm-rs/golden"),
             },
             kvm_path: PathBuf::from("/dev/kvm"),
             ports: DockurPorts {
@@ -150,14 +178,6 @@ pub enum ResolveDockurConfigError {
         reason: &'static str,
     },
 
-    #[error("configuration error: failed to resolve {name} {}: {source}", path.display())]
-    ResolvePath {
-        name: &'static str,
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
-
     #[error(
         "configuration error: {first_name} {} overlaps {second_name} {}",
         first.display(),
@@ -172,11 +192,13 @@ pub enum ResolveDockurConfigError {
 }
 
 impl DockurConfig {
-    pub fn resolve() -> Result<Self, ResolveDockurConfigError> {
+    pub fn resolve_in(configuration_root: PathBuf) -> Result<Self, ResolveDockurConfigError> {
+        let configuration_root = ConfigurationRoot::try_new(configuration_root)?;
         let explicit_path = env::var_os("WINVM_RS_CONFIG").map(PathBuf::from);
-        let config_path = explicit_path
-            .clone()
-            .unwrap_or_else(|| PathBuf::from("winvm-rs.toml"));
+        let config_path = explicit_path.as_deref().map_or_else(
+            || configuration_root.join("winvm-rs.toml"),
+            |path| configuration_root.resolve(path),
+        );
         let config_source = match fs::read_to_string(&config_path) {
             Ok(source) => Some(source),
             Err(source)
@@ -193,6 +215,7 @@ impl DockurConfig {
         };
 
         Self::resolve_from_sources(
+            &configuration_root,
             config_source
                 .as_deref()
                 .map(|source| (config_path.as_path(), source)),
@@ -201,10 +224,11 @@ impl DockurConfig {
     }
 
     fn resolve_from_sources(
+        configuration_root: &ConfigurationRoot,
         config_source: Option<(&Path, &str)>,
         environment: impl IntoIterator<Item = (&'static str, String)>,
     ) -> Result<Self, ResolveDockurConfigError> {
-        let mut config = Self::default();
+        let mut config = Self::defaults_in(configuration_root);
         if let Some((path, source)) = config_source {
             let file =
                 toml::from_str(source).map_err(|source| ResolveDockurConfigError::Parse {
@@ -214,7 +238,7 @@ impl DockurConfig {
             config.apply_file(file)?;
         }
         config.apply_environment(environment)?;
-        config.validate()?;
+        config.validate(configuration_root)?;
         Ok(config)
     }
 
@@ -300,12 +324,18 @@ impl DockurConfig {
         Ok(())
     }
 
-    fn validate(&mut self) -> Result<(), ResolveDockurConfigError> {
-        self.directories.storage = resolve_path("storage_dir", &self.directories.storage)?;
-        self.directories.shared = resolve_path("shared_dir", &self.directories.shared)?;
-        self.directories.oem = resolve_path("oem_dir", &self.directories.oem)?;
-        self.directories.golden = resolve_path("golden_dir", &self.directories.golden)?;
-        self.kvm_path = resolve_path("kvm_path", &self.kvm_path)?;
+    fn validate(
+        &mut self,
+        configuration_root: &ConfigurationRoot,
+    ) -> Result<(), ResolveDockurConfigError> {
+        self.directories.storage =
+            resolve_path(configuration_root, "storage_dir", &self.directories.storage)?;
+        self.directories.shared =
+            resolve_path(configuration_root, "shared_dir", &self.directories.shared)?;
+        self.directories.oem = resolve_path(configuration_root, "oem_dir", &self.directories.oem)?;
+        self.directories.golden =
+            resolve_path(configuration_root, "golden_dir", &self.directories.golden)?;
+        self.kvm_path = resolve_path(configuration_root, "kvm_path", &self.kvm_path)?;
 
         let directories = [
             ("storage_dir", self.storage_directory()),
@@ -485,7 +515,11 @@ fn environment_values() -> Result<Vec<(&'static str, String)>, ResolveDockurConf
         .collect()
 }
 
-fn resolve_path(name: &'static str, path: &Path) -> Result<PathBuf, ResolveDockurConfigError> {
+fn resolve_path(
+    configuration_root: &ConfigurationRoot,
+    name: &'static str,
+    path: &Path,
+) -> Result<PathBuf, ResolveDockurConfigError> {
     let mut has_normal_component = false;
     for component in path.components() {
         match component {
@@ -507,20 +541,50 @@ fn resolve_path(name: &'static str, path: &Path) -> Result<PathBuf, ResolveDocku
             reason: "path must identify a file or directory below a filesystem root",
         });
     }
-    std::path::absolute(path).map_err(|source| ResolveDockurConfigError::ResolvePath {
-        name,
-        path: path.to_path_buf(),
-        source,
-    })
+    Ok(configuration_root.resolve(path))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    fn configuration_root() -> ConfigurationRoot {
+        ConfigurationRoot::try_new(PathBuf::from(env!("CARGO_MANIFEST_DIR"))).unwrap()
+    }
+
+    #[test]
+    fn configuration_root_must_be_absolute() {
+        let error = ConfigurationRoot::try_new(PathBuf::from("relative-root")).unwrap_err();
+
+        assert!(
+            error
+                .to_string()
+                .contains("configuration root must use an absolute path")
+        );
+    }
+
+    #[test]
+    fn default_paths_are_rooted_in_the_configuration_directory() {
+        let root = configuration_root();
+
+        let config = DockurConfig::resolve_from_sources(
+            &root,
+            None,
+            std::iter::empty::<(&'static str, String)>(),
+        )
+        .unwrap();
+
+        assert_eq!(config.storage_directory(), root.join(".winvm-rs/storage"));
+        assert_eq!(config.shared_directory(), root.join(".winvm-rs/shared"));
+        assert_eq!(config.oem_directory(), root.join(".winvm-rs/oem"));
+        assert_eq!(config.golden_directory(), root.join(".winvm-rs/golden"));
+    }
+
     #[test]
     fn configuration_layers_environment_over_file_over_defaults() {
+        let root = configuration_root();
         let config = DockurConfig::resolve_from_sources(
+            &root,
             Some((
                 Path::new("custom.toml"),
                 r#"
@@ -552,22 +616,10 @@ mod tests {
         assert_eq!(config.cpu_count().get(), 6);
         assert_eq!(config.disk_size(), "96G");
         assert_eq!(config.container_name(), "env-name");
-        assert_eq!(
-            config.storage_directory(),
-            std::path::absolute("state/storage").unwrap()
-        );
-        assert_eq!(
-            config.shared_directory(),
-            std::path::absolute("state/shared").unwrap()
-        );
-        assert_eq!(
-            config.oem_directory(),
-            std::path::absolute("state/oem").unwrap()
-        );
-        assert_eq!(
-            config.golden_directory(),
-            std::path::absolute("state/golden").unwrap()
-        );
+        assert_eq!(config.storage_directory(), root.join("state/storage"));
+        assert_eq!(config.shared_directory(), root.join("state/shared"));
+        assert_eq!(config.oem_directory(), root.join("state/oem"));
+        assert_eq!(config.golden_directory(), root.join("state/golden"));
         assert_eq!(config.web_port().get(), 18006);
         assert_eq!(config.rdp_port().get(), 13389);
         assert_eq!(config.readiness_timeout(), Duration::from_secs(30));
@@ -576,8 +628,12 @@ mod tests {
 
     #[test]
     fn zero_numeric_configuration_is_rejected() {
-        let error = DockurConfig::resolve_from_sources(None, [("WINVM_RS_CPUS", "0".to_owned())])
-            .unwrap_err();
+        let error = DockurConfig::resolve_from_sources(
+            &configuration_root(),
+            None,
+            [("WINVM_RS_CPUS", "0".to_owned())],
+        )
+        .unwrap_err();
 
         assert!(error.to_string().contains("WINVM_RS_CPUS"));
         assert!(error.to_string().contains("non-zero"));
@@ -585,12 +641,17 @@ mod tests {
 
     #[test]
     fn broad_or_overlapping_state_directories_are_rejected() {
-        let broad =
-            DockurConfig::resolve_from_sources(None, [("WINVM_RS_STORAGE_DIR", "/".to_owned())])
-                .unwrap_err();
+        let root = configuration_root();
+        let broad = DockurConfig::resolve_from_sources(
+            &root,
+            None,
+            [("WINVM_RS_STORAGE_DIR", "/".to_owned())],
+        )
+        .unwrap_err();
         assert!(broad.to_string().contains("storage_dir"));
 
         let overlap = DockurConfig::resolve_from_sources(
+            &root,
             None,
             [("WINVM_RS_GOLDEN_DIR", ".winvm-rs/storage/golden".to_owned())],
         )
@@ -600,9 +661,11 @@ mod tests {
 
     #[test]
     fn relative_and_absolute_aliases_cannot_evade_overlap_validation() {
-        let absolute_nested_golden = std::path::absolute(".winvm-rs/storage/golden").unwrap();
+        let root = configuration_root();
+        let absolute_nested_golden = root.join(".winvm-rs/storage/golden");
 
         let error = DockurConfig::resolve_from_sources(
+            &root,
             None,
             [(
                 "WINVM_RS_GOLDEN_DIR",

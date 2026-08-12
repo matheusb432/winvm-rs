@@ -4,7 +4,8 @@ set -euo pipefail
 repo="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 bindir="${HOME}/.local/bin"
 
-cargo run --quiet --manifest-path "$repo/Cargo.toml" -p xtask -- install
+cd "$repo"
+cargo run --quiet -p xtask -- install
 
 case ":$PATH:" in
   *":$bindir:"*) ;;

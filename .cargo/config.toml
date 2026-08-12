@@ -1,0 +1,2 @@
+[env]
+SHARED_VM_PATH = { value = "shared-vm", relative = true }

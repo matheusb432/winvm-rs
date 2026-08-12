@@ -1,9 +1,9 @@
 mod browser;
 mod cli;
 
-use std::process::ExitCode;
+use std::{path::PathBuf, process::ExitCode};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use browser::SystemViewer;
 use clap::Parser;
 use cli::{Cli, Command};
@@ -18,6 +18,11 @@ use winvm_application::vm::{
     test_release::{self, TestRelease},
 };
 use winvm_infra::dockur::{Dockur, DockurConfig};
+
+const SHARED_VM_PATH: &str = env!(
+    "SHARED_VM_PATH",
+    "SHARED_VM_PATH must be set at compile time to an absolute shared-vm directory; build from the repository root or export SHARED_VM_PATH before running Cargo"
+);
 
 fn main() -> ExitCode {
     match run(Cli::parse()) {
@@ -48,7 +53,15 @@ fn run(cli: Cli) -> Result<()> {
             } else {
                 ExistingDestinationPolicy::RefreshFiles
             };
-            let request = SendFiles::try_from_paths(paths, destination_policy)?;
+            let request = if paths.is_empty() {
+                SendFiles::try_from_default_directory(
+                    PathBuf::from(SHARED_VM_PATH),
+                    destination_policy,
+                )
+                .context("invalid compiled SHARED_VM_PATH")?
+            } else {
+                SendFiles::try_from_paths(paths, destination_policy)?
+            };
             let result = send_files::execute(request, &configured_vm()?)?;
             for entry in result.entries() {
                 println!("sent {} -> {}", entry.name(), entry.guest_destination());
@@ -61,7 +74,9 @@ fn run(cli: Cli) -> Result<()> {
 }
 
 fn configured_vm() -> Result<Dockur> {
-    Ok(Dockur::new(DockurConfig::resolve()?))
+    Ok(Dockur::new(DockurConfig::resolve_in(PathBuf::from(env!(
+        "CARGO_MANIFEST_DIR"
+    )))?))
 }
 
 const fn status_label(status: VmStatus) -> &'static str {

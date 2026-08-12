@@ -29,7 +29,7 @@ pub(super) enum Command {
         /// Replace existing destinations in the shared folder.
         #[arg(long)]
         force: bool,
-        /// Sources to copy. The default is the contents of shared-vm/.
+        /// Sources to copy. With no sources, use the compile-time `SHARED_VM_PATH` directory.
         paths: Vec<PathBuf>,
     },
     /// Create or start the VM and open its viewer.
