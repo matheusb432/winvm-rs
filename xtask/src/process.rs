@@ -15,13 +15,6 @@ pub(super) fn run_step(step: &Step) -> Result<()> {
     }
 }
 
-pub(super) fn step_succeeds(step: &Step) -> Result<bool> {
-    command(step)
-        .status()
-        .with_context(|| format!("failed to run {}", step.label()))
-        .map(|status| status.success())
-}
-
 fn command(step: &Step) -> Command {
     let mut command = Command::new(step.program());
     command.args(step.arguments());

@@ -4,7 +4,6 @@ use anyhow::Result;
 use clap::Parser;
 
 mod architecture;
-mod check;
 mod cli;
 mod install;
 mod process;
@@ -22,7 +21,6 @@ fn main() {
 
 fn dispatch(cli: &cli::Cli) -> Result<()> {
     match &cli.command {
-        cli::Command::Check => check::run(),
         cli::Command::CheckArchitecture => architecture::run(),
         cli::Command::Test(arguments) => testing::run(arguments),
         cli::Command::Install => install::install(),

@@ -1,7 +1,6 @@
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 set windows-shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
-mod md 'just/md.justfile'
 mod setup 'just/setup.justfile'
 mod winvm 'just/winvm.justfile'
 
@@ -23,12 +22,10 @@ build:
 # Format Rust, TOML, and Markdown in-place.
 fmt:
     just winvm fmt
-    just md fmt
 
 # Check Rust, TOML, and Markdown formatting without writing.
 fmt-check:
     just winvm fmt-check
-    just md fmt-check
 
 # Run Clippy across every Rust workspace target with warnings denied.
 lint:

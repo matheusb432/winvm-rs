@@ -9,8 +9,6 @@ pub(super) struct Cli {
 
 #[derive(Subcommand)]
 pub(super) enum Command {
-    /// Run the complete read-only static quality gate.
-    Check,
     /// Reject forbidden outward workspace dependency edges.
     CheckArchitecture,
     /// Run Cargo and `ShellSpec` tests through the shared test runner.

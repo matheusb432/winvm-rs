@@ -1,9 +1,5 @@
 use std::ffi::{OsStr, OsString};
 
-use anyhow::{Result, bail};
-
-use crate::process;
-
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Step {
     label: String,
@@ -43,20 +39,5 @@ impl Step {
 
     pub(super) fn arguments(&self) -> &[OsString] {
         &self.arguments
-    }
-}
-
-pub(super) fn check_all(steps: impl IntoIterator<Item = Step>) -> Result<()> {
-    let mut failed = Vec::new();
-    for step in steps {
-        if !process::step_succeeds(&step)? {
-            failed.push(step.label);
-        }
-    }
-
-    if failed.is_empty() {
-        Ok(())
-    } else {
-        bail!("check failed in:\n  {}", failed.join("\n  "))
     }
 }
