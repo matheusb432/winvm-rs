@@ -13,9 +13,7 @@ anyhow = "1"
 cargo_metadata = "0.23.1"
 clap = { version = "4", features = ["derive"] }
 clap-cargo = "0.18.3"
-xtk-test = { git = "ssh://git@github.com/matheusb432/xtk-test.git", tag = "v0.9.1", features = [
-  "json",
-] }
+xtk-test = { version = "0.10", features = ["json"] }
 
 [lints]
 workspace = true
