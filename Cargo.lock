@@ -769,6 +769,7 @@ dependencies = [
  "cargo_metadata",
  "clap",
  "clap-cargo",
+ "tempfile",
  "xtk-test",
 ]
 

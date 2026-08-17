@@ -28,7 +28,7 @@ impl InstallAction {
 pub(super) fn install() -> Result<()> {
     println!("Building release binary...");
     release::build()?;
-    let src = release::binary_path()?;
+    let src = release::binary_path();
     let dst = install_path()?;
     let action = install_cli_binary(&src, &dst)?;
     println!("winvm-rs {} -> {}", action.as_str(), dst.display());
@@ -69,7 +69,10 @@ fn home_dir() -> Result<PathBuf> {
 }
 
 fn install_cli_binary(src: &Path, dst: &Path) -> Result<InstallAction> {
-    release::ensure_parent_directory(dst)?;
+    if let Some(parent) = dst.parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("failed to create {}", parent.display()))?;
+    }
     copy_if_changed(src, dst)
 }
 
@@ -120,23 +123,11 @@ fn remove_cli_config(path: &Path, force: bool) -> Result<()> {
 mod tests {
     use super::*;
 
-    fn temp_path(name: &str) -> PathBuf {
-        let unique = format!(
-            "winvm-rs-xtask-{name}-{}",
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        );
-        env::temp_dir().join(unique)
-    }
-
     #[test]
     fn copy_if_changed_reports_installed_updated_and_unchanged() {
-        let dir = temp_path("copy");
-        fs::create_dir_all(&dir).unwrap();
-        let src = dir.join("src");
-        let dst = dir.join("bin").join("winvm-rs");
+        let directory = tempfile::tempdir().unwrap();
+        let src = directory.path().join("src");
+        let dst = directory.path().join("bin").join("winvm-rs");
         fs::write(&src, "v1").unwrap();
 
         assert_eq!(
@@ -154,33 +145,27 @@ mod tests {
             InstallAction::Updated
         );
         assert_eq!(fs::read_to_string(&dst).unwrap(), "v2");
-
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn noninteractive_config_removal_without_force_keeps_file() {
-        let dir = temp_path("config");
-        fs::create_dir_all(&dir).unwrap();
-        let config = dir.join("winvm-rs.toml");
+        let directory = tempfile::tempdir().unwrap();
+        let config = directory.path().join("winvm-rs.toml");
         fs::write(&config, "version = \"11l\"").unwrap();
 
         remove_cli_config(&config, false).unwrap();
 
         assert!(config.exists());
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn forced_config_removal_deletes_file() {
-        let dir = temp_path("forced-config");
-        fs::create_dir_all(&dir).unwrap();
-        let config = dir.join("winvm-rs.toml");
+        let directory = tempfile::tempdir().unwrap();
+        let config = directory.path().join("winvm-rs.toml");
         fs::write(&config, "version = \"11l\"").unwrap();
 
         remove_cli_config(&config, true).unwrap();
 
         assert!(!config.exists());
-        fs::remove_dir_all(dir).unwrap();
     }
 }

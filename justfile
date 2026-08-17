@@ -1,11 +1,24 @@
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 set windows-shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 
-mod setup 'just/setup.justfile'
 mod winvm 'just/winvm.justfile'
 
 _default:
     @just --list --unsorted
+
+# Report missing Mise-managed tools without changing the host.
+doctor:
+    @mise ls --local --missing --locked --no-header
+
+# Converge the development environment through Mise.
+bootstrap *args:
+    mise bootstrap --yes {{ args }}
+
+# Fetch workspace dependencies and refresh generated local setup.
+setup *args:
+    cargo fetch {{ args }}
+    mkdir -p .claude
+    ln -sfn ../.agents/skills .claude/skills
 
 # Spin up the Windows VM and open it in the browser to use like an end-user.
 vm:
@@ -19,11 +32,11 @@ help:
 build:
     just winvm build
 
-# Format Rust, TOML, and Markdown in-place.
+# Format Rust and TOML in place.
 fmt:
     just winvm fmt
 
-# Check Rust, TOML, and Markdown formatting without writing.
+# Check Rust and TOML formatting without writing.
 fmt-check:
     just winvm fmt-check
 
@@ -35,7 +48,7 @@ lint:
 check:
     just winvm check
 
-# Run tests, or use `just test coverage`; coverage defaults to quiet and forwards cargo-llvm-cov arguments.
+# Run workspace tests, or use `just test coverage`; both preserve focused selectors.
 test *args:
     just winvm test {{ args }}
 
@@ -55,10 +68,6 @@ uninstall *args:
 update:
     just winvm update
 
-# Install repo developer tools and refresh generated local setup.
-setup-all:
-    just setup all
-
-# Recreate .claude/skills -> .agents/skills so Claude Code sees cross-agent skills.
-bootstrap:
-    just setup bootstrap
+# Compatibility alias for full developer-environment convergence.
+setup-all *args:
+    just bootstrap {{ args }}

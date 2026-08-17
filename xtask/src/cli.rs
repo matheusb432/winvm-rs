@@ -11,7 +11,7 @@ pub(super) struct Cli {
 pub(super) enum Command {
     /// Reject forbidden outward workspace dependency edges.
     CheckArchitecture,
-    /// Run Cargo and `ShellSpec` tests through the shared test runner.
+    /// Run workspace tests through the shared test runner.
     Test(TestArguments),
     /// Build and install the binary into `WINVM_RS_BINDIR` or ~/.local/bin.
     Install,
@@ -37,9 +37,9 @@ pub(super) struct TestArguments {
     /// Emit one JSON test report to stdout.
     #[arg(long)]
     pub(super) json: bool,
-    /// Arguments forwarded unchanged to `cargo test`; supplying any selects only Cargo.
+    /// Cargo test arguments; explicit package and manifest scopes stay focused.
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-    pub(super) cargo_args: Vec<String>,
+    pub(super) cargo_arguments: Vec<String>,
 }
 
 #[derive(Subcommand)]

@@ -1,9 +1,7 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, path::Path};
 
 use anyhow::{Context, Result, bail};
 use cargo_metadata::{DependencyKind, MetadataCommand, PackageId};
-
-use crate::project;
 
 const APPLICATION_DEPENDENCY_POLICY: &str =
     "application packages cannot depend on infrastructure or process-root packages";
@@ -25,10 +23,10 @@ struct DependencyViolation<'package> {
 }
 
 pub(super) fn run() -> Result<()> {
-    let repository_root = project::repository_root()?;
+    let repository_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     let metadata = MetadataCommand::new()
         .manifest_path(repository_root.join("Cargo.toml"))
-        .current_dir(repository_root)
+        .current_dir(&repository_root)
         .other_options(vec!["--locked".to_owned()])
         .exec()
         .context("failed to load locked Cargo metadata")?;

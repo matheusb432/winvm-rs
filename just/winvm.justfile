@@ -14,17 +14,15 @@ help:
 build:
     cargo build --release
 
-# Format Rust, TOML, and Markdown.
+# Format Rust and TOML.
 fmt:
     taplo fmt
-    toolchain="$(tr -d '\r\n' < .rustfmt-nightly)"; cargo +"$toolchain" fmt
-    rumdl fmt .
+    cargo fmt --all
 
-# Check Rust, TOML, and Markdown formatting without writing.
+# Check Rust and TOML formatting without writing.
 fmt-check:
     taplo fmt --check
-    toolchain="$(tr -d '\r\n' < .rustfmt-nightly)"; cargo +"$toolchain" fmt --check
-    rumdl fmt --check .
+    cargo fmt --all --check
 
 # Run Clippy across every workspace target with warnings denied.
 lint:
@@ -41,7 +39,7 @@ check:
 check-architecture:
     cargo run --quiet -p xtask -- check-architecture
 
-# Run tests, or collect quiet Rust coverage while forwarding cargo-llvm-cov arguments.
+# Run workspace tests, or collect coverage while preserving focused selectors.
 test *args:
     cargo run --quiet -p xtask -- test {{ args }}
 

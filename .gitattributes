@@ -1,9 +1,5 @@
-# Force LF in every worktree regardless of core.autocrlf, so text files are
-# byte-identical across OSes — CRLF breaks exact \n-string test asserts (ShellSpec)
-# and tooling that round-trips these files.
+# Preserve byte-identical text files across Linux and Windows worktrees.
 * text=auto eol=lf
-# Shell scripts especially: CRLF makes Ubuntu bash fail with "bad interpreter".
-*.sh text eol=lf
 
 # Binaries Git must never line-ending-convert.
 *.png binary

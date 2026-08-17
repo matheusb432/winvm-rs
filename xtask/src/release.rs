@@ -1,8 +1,11 @@
-use std::{env, fs, path::PathBuf};
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 
-use crate::{process, project, task::Step};
+use crate::{process, task::Step};
 
 pub(super) fn build() -> Result<()> {
     process::run_step(&Step::new(
@@ -12,14 +15,15 @@ pub(super) fn build() -> Result<()> {
     ))
 }
 
-pub(super) fn binary_path() -> Result<PathBuf> {
+pub(super) fn binary_path() -> PathBuf {
     if let Some(path) = env::var_os("WINVM_RS_RELEASE_BIN") {
-        Ok(PathBuf::from(path))
+        PathBuf::from(path)
     } else {
-        Ok(project::repository_root()?
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
             .join("target")
             .join("release")
-            .join(binary_name()))
+            .join(binary_name())
     }
 }
 
@@ -29,12 +33,4 @@ pub(super) fn binary_name() -> &'static str {
     } else {
         "winvm-rs"
     }
-}
-
-pub(super) fn ensure_parent_directory(path: &std::path::Path) -> Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("failed to create {}", parent.display()))?;
-    }
-    Ok(())
 }

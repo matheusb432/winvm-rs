@@ -7,64 +7,81 @@ use crate::{
     task::Step,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum TestSelection {
-    Repository,
-    Cargo,
-}
-
-impl TestSelection {
-    fn from_cargo_arguments(arguments: &[String]) -> Self {
-        if arguments.is_empty() {
-            Self::Repository
-        } else {
-            Self::Cargo
-        }
-    }
-
-    const fn scope(self) -> &'static str {
-        match self {
-            Self::Repository => "test",
-            Self::Cargo => "cargo",
-        }
-    }
-}
-
 pub(super) fn run(arguments: &TestArguments) -> Result<()> {
     if let Some(TestCommand::Coverage(coverage)) = &arguments.command {
         return run_coverage(&coverage.arguments_extra);
     }
 
-    let selection = TestSelection::from_cargo_arguments(&arguments.cargo_args);
-    let mut tests = vec![
-        Test::try_new("cargo", surface::CARGO, "cargo")?
-            .args(cargo_test_arguments(
-                arguments.verbose,
-                &arguments.cargo_args,
-            ))
-            .test_count_discovery(TestCountDiscovery::CARGO_TEST_HARNESS),
-    ];
-    if selection == TestSelection::Repository {
-        tests.push(Test::try_new("shellspec", surface::OPAQUE, "shellspec")?);
-    }
-    Run::try_new(selection.scope(), tests)?
-        .verbose(arguments.verbose)
-        .json(arguments.json)
+    run_tests(
+        &arguments.cargo_arguments,
+        arguments.verbose,
+        arguments.json,
+    )
+}
+
+fn run_tests(cargo_arguments: &[String], verbose: bool, json: bool) -> Result<()> {
+    Run::try_new("test", tests(cargo_arguments, verbose)?)?
+        .verbose(verbose)
+        .json(json)
         .output_path(OutputPath::default())
         .execute()?;
     Ok(())
 }
 
+fn tests(cargo_arguments: &[String], verbose: bool) -> Result<Vec<Test>> {
+    let emits_summary = cargo_test_emits_summary(cargo_arguments);
+    let test = Test::try_new(
+        "cargo",
+        if emits_summary {
+            surface::CARGO
+        } else {
+            surface::OPAQUE
+        },
+        "cargo",
+    )?
+    .args(cargo_test_arguments(verbose, cargo_arguments));
+    let test = if emits_summary {
+        test.test_count_discovery(TestCountDiscovery::CARGO_TEST_HARNESS)
+            .verbose_arguments(["--", "--nocapture"])
+    } else {
+        test
+    };
+    Ok(vec![test])
+}
+
 fn cargo_test_arguments(verbose: bool, arguments_extra: &[String]) -> Vec<String> {
     let mut arguments = vec!["test".to_string()];
-    if arguments_extra.is_empty() {
+    if !cargo_package_scope_is_explicit(arguments_extra) {
         arguments.push("--workspace".to_string());
-        if !verbose {
-            arguments.push("--quiet".to_string());
-        }
+    }
+    if arguments_extra.is_empty() && !verbose {
+        arguments.push("--quiet".to_string());
     }
     arguments.extend(arguments_extra.iter().cloned());
     arguments
+}
+
+fn cargo_package_scope_is_explicit(arguments: &[String]) -> bool {
+    arguments
+        .iter()
+        .take_while(|argument| argument.as_str() != "--")
+        .any(|argument| {
+            matches!(
+                argument.as_str(),
+                "-p" | "--package" | "--workspace" | "--all" | "--manifest-path"
+            ) || argument.starts_with("-p=")
+                || argument.starts_with("--package=")
+                || argument.starts_with("--manifest-path=")
+        })
+}
+
+fn cargo_test_emits_summary(arguments: &[String]) -> bool {
+    !arguments.iter().any(|argument| {
+        matches!(
+            argument.as_str(),
+            "-h" | "--help" | "--list" | "--no-run" | "--version"
+        )
+    })
 }
 
 fn run_coverage(arguments_extra: &[String]) -> Result<()> {
@@ -80,11 +97,14 @@ fn run_coverage(arguments_extra: &[String]) -> Result<()> {
 }
 
 fn coverage_step(arguments_extra: &[String]) -> Step {
-    let mut step = Step::new("test coverage", "cargo", ["llvm-cov", "--workspace"]);
-    if !coverage_output_is_explicit(arguments_extra) {
-        step = step.with_arguments(["--quiet"]);
+    let mut arguments = vec!["llvm-cov".to_string()];
+    if !cargo_package_scope_is_explicit(arguments_extra) {
+        arguments.push("--workspace".to_string());
     }
-    step.with_arguments(arguments_extra.iter().cloned())
+    if !coverage_output_is_explicit(arguments_extra) {
+        arguments.push("--quiet".to_string());
+    }
+    Step::new("test coverage", "cargo", arguments).with_arguments(arguments_extra.iter().cloned())
 }
 
 fn coverage_cleanup_is_required(arguments: &[String]) -> bool {
@@ -111,7 +131,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn repository_tests_cover_the_workspace_and_default_to_quiet() {
+    fn cargo_arguments_default_to_a_quiet_workspace() {
         assert_eq!(
             cargo_test_arguments(false, &[]),
             ["test", "--workspace", "--quiet"]
@@ -120,27 +140,23 @@ mod tests {
     }
 
     #[test]
-    fn cargo_arguments_preserve_native_package_target_and_test_selection() {
+    fn cargo_arguments_preserve_package_and_test_selection() {
         assert_eq!(
             cargo_test_arguments(false, &["--package".to_string(), "xtask".to_string()]),
             ["test", "--package", "xtask"]
         );
         assert_eq!(
             cargo_test_arguments(false, &["release_sequence".to_string()]),
-            ["test", "release_sequence"]
+            ["test", "--workspace", "release_sequence"]
         );
     }
 
     #[test]
-    fn cargo_arguments_select_only_the_cargo_suite() {
-        assert_eq!(
-            TestSelection::from_cargo_arguments(&[]),
-            TestSelection::Repository
-        );
-        assert_eq!(
-            TestSelection::from_cargo_arguments(&["--package".to_string()]),
-            TestSelection::Cargo
-        );
+    fn cargo_execution_only_modes_do_not_require_a_summary() {
+        for argument in ["--help", "--list", "--no-run", "--version"] {
+            assert!(!cargo_test_emits_summary(&[argument.to_string()]));
+        }
+        assert!(cargo_test_emits_summary(&["release_sequence".to_string()]));
     }
 
     #[test]
@@ -151,6 +167,18 @@ mod tests {
                 "test coverage",
                 "cargo",
                 ["llvm-cov", "--workspace", "--quiet", "--show-missing-lines"],
+            )
+        );
+    }
+
+    #[test]
+    fn test_coverage_preserves_an_explicit_package_scope() {
+        assert_eq!(
+            coverage_step(&["--package=xtask".to_string()]),
+            Step::new(
+                "test coverage",
+                "cargo",
+                ["llvm-cov", "--quiet", "--package=xtask"],
             )
         );
     }

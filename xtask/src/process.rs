@@ -5,18 +5,16 @@ use anyhow::{Context, Result, bail};
 use crate::task::Step;
 
 pub(super) fn run_step(step: &Step) -> Result<()> {
-    let status = command(step)
+    let status = Command::new(step.program())
+        .args(step.arguments())
         .status()
-        .with_context(|| format!("failed to run {}", step.label()))?;
-    if status.success() {
-        Ok(())
-    } else {
-        bail!("{} failed with status {status}", step.label())
+        .with_context(|| format!("spawning {}", step.label()))?;
+    if !status.success() {
+        bail!(
+            "{} failed (exit {})",
+            step.label(),
+            status.code().unwrap_or(-1)
+        );
     }
-}
-
-fn command(step: &Step) -> Command {
-    let mut command = Command::new(step.program());
-    command.args(step.arguments());
-    command
+    Ok(())
 }

@@ -1,5 +1,3 @@
-//! Embedded dev/release automation for this repository.
-
 use anyhow::Result;
 use clap::Parser;
 
@@ -7,7 +5,6 @@ mod architecture;
 mod cli;
 mod install;
 mod process;
-mod project;
 mod release;
 mod task;
 mod testing;

@@ -1,5 +1,3 @@
-# Repo-level TOML formatting so *.toml diffs stay lean and consistent.
-# Run via `just fmt` (taplo fmt) / check via `just fmt-check`.
 include = ["**/*.toml"]
 
 [formatting]
