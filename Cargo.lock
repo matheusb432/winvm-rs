@@ -223,12 +223,12 @@ dependencies = [
 
 [[package]]
 name = "cqrsy"
-version = "0.10.0"
-source = "git+ssh://git@github.com/matheusb432/cqrsy.git?tag=v0.10.0#bb4b8a672716102f50957d7cf20d9ad48d6d9371"
+version = "0.10.2"
+source = "git+ssh://git@github.com/matheusb432/cqrsy.git?tag=v0.10.2#e7ac3ab8a00e71656eef1c2bd22e646bd81e135a"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.118",
+ "syn 3.0.3",
 ]
 
 [[package]]
