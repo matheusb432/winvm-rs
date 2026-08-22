@@ -224,7 +224,8 @@ dependencies = [
 [[package]]
 name = "cqrsy"
 version = "0.10.2"
-source = "git+ssh://git@github.com/matheusb432/cqrsy.git?tag=v0.10.2#e7ac3ab8a00e71656eef1c2bd22e646bd81e135a"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9a9933926e5a2b2d3c1184c797272632aaef63916b5117a05bc023051451982b"
 dependencies = [
  "proc-macro2",
  "quote",

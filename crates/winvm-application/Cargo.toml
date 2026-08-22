@@ -5,7 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
-cqrsy = { git = "ssh://git@github.com/matheusb432/cqrsy.git", tag = "v0.10.2" }
+cqrsy = "0.10.2"
 thiserror = "2"
 
 [dev-dependencies]
