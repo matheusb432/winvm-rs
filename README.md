@@ -1,80 +1,169 @@
 # winvm-rs
 
-`winvm-rs` spins up a lean Windows 11 VM from Linux for testing desktop release builds. It wraps [dockur/windows](https://github.com/dockur/windows) through Docker and KVM, with Windows 11 LTSC as the default edition.
+A Windows VM toolbox for testing native CLI programs, daemons, installers, and desktop apps from a local Linux host. Windows runs through [dockur/windows](https://github.com/dockur/windows), Docker, and KVM. Windows 11 LTSC is the default.
 
-The CLI supports `create`, `up`, `down`, `status`, `test`, `send`, and `open`. Request-named cqrsy commands and queries own lifecycle decisions, release sequencing, and file-transfer policy. The dockur adapter implements one application-facing `VmClient` port for Docker, host storage, readiness, shared-directory discovery, and the guest protocol.
+Ordinary commands preserve the VM and leave it running. Installed tools and application data belong to a named disk state. Resetting that state is always explicit.
 
-## Requirements
+## Start here
 
-Development uses Mise to select stable Rust, a pinned nightly formatter, Just, Taplo, ast-grep, Nextest, and cargo-llvm-cov. VM management requires a local Linux host with Docker and KVM. Developer commands also work in Windows Git Bash or MSYS2.
+Install Docker and enable access to `/dev/kvm` and `/dev/net/tun` on your Linux host. The CLI requires a local Docker Unix socket; remote contexts and Docker Desktop are outside its runtime scope.
 
-```sh
-just bootstrap   # converge developer tools and hydrate the checkout
-just setup       # fetch dependencies using tools already installed
-just build       # build the release CLI
-just test        # run Nextest
-just coverage    # collect coverage, then clean instrumented artifacts
-just fmt         # format Rust and TOML
-just check       # check formatting, Clippy, syntax rules, and dependencies
-just ship        # check, test, and build the release CLI
-just run --help
+```bash
+just bootstrap
+just check
+just test
+just install
+
+winvm-rs state create clean-win11
+winvm-rs open
+winvm-rs up
+winvm-rs exec -- whoami.exe
 ```
 
-`just test` and `just coverage` forward native Nextest selectors unchanged. For example, `just test -p winvm-infra` selects the infrastructure package. `just fix` applies machine-applicable Clippy repairs and formats the result.
+The first `open` or `up` downloads and installs Windows. Use the viewer to watch installation. Set `readiness_timeout = 3600` in the configuration below for this first boot. A timeout leaves installation running; rerun `up` when ready.
 
-`just install` and `just update` use `cargo install --path crates/winvm-cli`. `WINVM_RS_INSTALL_ROOT` selects the install root, defaulting to `~/.local`, with executables under its `bin/` directory. `just uninstall` removes the Cargo-managed installation. This replaces the earlier `WINVM_RS_BINDIR` setting and custom copy/uninstall machinery.
+Guest setup creates the standard `winvm` account and installs two small control helpers. It uses Windows' built-in .NET Framework compiler, then restarts Windows and signs in automatically. Rust, MSVC, SDKs, and application prerequisites remain explicit installations.
 
-The redundant `just winvm ...`, `just setup-all`, and `just test coverage` commands are retired. Use the root recipes, `just bootstrap`, and `just coverage`, respectively. The previous implementation is archived at Git tag `archive/before-toolbox`.
+Use `just run ...` to run the CLI from this checkout without installing it.
 
-## Configuration
+## Disk states
 
-Runtime configuration precedence is `WINVM_RS_*` environment variables, then the repository-root `winvm-rs.toml`, then defaults. Defaults are Windows 11 LTSC (`VERSION=11l`), 4 GiB RAM, 2 CPUs, a 64 GiB disk, and state under the repository-root `.winvm-rs/` directory.
+```bash
+winvm-rs down
+winvm-rs state clone clean-win11 app-test
+winvm-rs state use app-test
+winvm-rs up
+
+winvm-rs down
+winvm-rs state reset app-test --from clean-win11
+winvm-rs state reset app-test --fresh
+winvm-rs state use clean-win11
+winvm-rs state remove app-test
+winvm-rs state list
+```
+
+Each state has a directory containing the complete Dockur storage, its guest-control key, and its own shared files and job history. These are **bind-mounted host directories**, not Docker-managed volumes. Clones copy the disk, firmware variables, and VM identity together, but begin with empty job history and shared files. They use sparse copies and reflinks where the filesystem supports them.
+
+Cloning, importing, switching, resetting, and removing require a stopped VM. Creating an empty state does not interrupt a running VM. The first state is selected automatically. Selecting another state removes the stopped container so its replacement can mount the chosen disk.
+
+Reset prepares the replacement before moving the old state aside. A failed replacement restores the old directory. If the host crashes during the final rename, inspect the `.replaced-*` directory under `states/` before taking further action; it retains the previous state. Never clone a disk concurrently with an external Docker/QEMU process writing to it.
+
+## Guest commands and processes
+
+```bash
+winvm-rs exec -- your-cli.exe --version
+winvm-rs exec --cwd '%USERPROFILE%\app' --env RUST_LOG=debug -- '.\your-cli.exe' status
+winvm-rs exec --timeout 1800 --elevated -- msiexec.exe /i 'Z:\installer.msi' /qn /norestart
+winvm-rs script --timeout 1800 --elevated ./prepare-tools.cmd
+
+job=$(winvm-rs exec --detach --timeout 86400 -- your-daemon.exe serve)
+winvm-rs jobs show "$job"
+winvm-rs jobs logs "$job"
+winvm-rs jobs cancel "$job"
+winvm-rs jobs wait "$job"
+```
+
+Guest commands start the selected VM automatically, wait for guest control, and leave Windows running. Executables receive literal arguments through the Windows process API. Use `cmd.exe /c` explicitly for shell expressions. `script` accepts UTF-8 `.cmd` and `.bat` files; its optional arguments cannot contain batch metacharacters. Guest paths and working directories accept Windows environment variables such as `%USERPROFILE%`; ordinary executable arguments remain literal.
+
+The default account is a real nonadministrator. `--elevated` runs as **SYSTEM**, including a different profile and environment. Use it explicitly for machine-wide installers and service management. It does not simulate an administrator's personal profile.
+
+Each job has separate stdout, stderr, process identity, and exit status. Input is closed; interactive terminal programs are not supported. Default execution timeout is 300 seconds, including desktop launches; the maximum is seven days. Set a longer timeout for daemons and GUI sessions. Timeout and cancellation terminate the owned process tree. When the direct executable exits, remaining descendants are terminated too, so run the daemon or app executable directly instead of using `start` to detach it.
+
+Logs remain available through `jobs` after completion and VM shutdown. `jobs logs --tail N` limits bytes per stream; `jobs wait --timeout N` bounds only that host-side wait. Stopping the host CLI does not implicitly cancel its guest job. The helper stops a running job when observed output exceeds 64 MiB; text rendering uses UTF-8, and the original stream files remain in the state's `shared/.winvm/jobs/` directory.
+
+## Files and desktop apps
+
+```bash
+winvm-rs send ./dist '%USERPROFILE%\app'
+winvm-rs send --force ./app.exe '%USERPROFILE%\app\app.exe'
+winvm-rs get '%USERPROFILE%\app\logs' ./results/logs
+winvm-rs launch --timeout 3600 -- '%USERPROFILE%\app\app.exe'
+winvm-rs screenshot ./results/desktop.png
+winvm-rs open
+```
+
+Transfer destinations are exact paths. Files and directories require `--force` when the destination exists; screenshots require a new output path. Transfer sources reject symlinks and Windows reparse points. Uploads support up to 10,000 entries and 32 directory levels; scripts and request metadata must fit within 1 MiB. Build on the guest's local disk after copying sources; use the share for transport.
+
+`launch` returns a job ID and starts the application in the visible Windows desktop. `launch --elevated` uses SYSTEM in that same desktop session. Application log files can be retrieved with `get`. Screenshots capture the signed-in user's desktop; keep that desktop unlocked. Humans or external UI automation can drive the app.
+
+The browser viewer is useful for setup and observation. Dockur recommends RDP for regular desktop work. Connect to the configured RDP port and sign in as `winvm`; its generated password is available inside the guest's Winlogon configuration. The account is intentionally standard, so additional Windows policy may be needed to allow RDP sign-in. See [Dockur's desktop guidance](https://github.com/dockur/windows#how-do-i-connect-using-rdp).
+
+## Configuration and networking
+
+The runtime home is resolved from `--home`, then `WINVM_RS_HOME`, then `$XDG_DATA_HOME/winvm-rs`, or `$HOME/.local/share/winvm-rs`. It must be absolute. Nothing depends on the build checkout or current directory.
+
+Create `config.toml` in that home to override defaults:
 
 ```toml
+container = "winvm-rs"
 version = "11l"
 ram = "4G"
 cpus = 2
 disk = "64G"
-name = "winvm-rs"
-storage_dir = ".winvm-rs/storage"
-shared_dir = ".winvm-rs/shared"
-oem_dir = ".winvm-rs/oem"
-golden_dir = ".winvm-rs/golden"
+bind = "127.0.0.1"
 web_port = 8006
 rdp_port = 3389
-readiness_timeout_secs = 300
-test_timeout_secs = 3600
+readiness_timeout = 300
+publish = ["8080:8080"]
 ```
 
-Every numeric resource, port, and timeout must be non-zero. Relative runtime configuration paths resolve against the repository root embedded at compile time. State paths must identify entries below a filesystem root, cannot contain `..`, and cannot overlap one another. Supported environment overrides use the `WINVM_RS_` prefix; `WINVM_RS_CONFIG` selects a different TOML file.
+Control ports and service mappings bind to loopback by default. `publish` accepts `[IPv4:]host-port:guest-port[/tcp|udp]`; expose an address explicitly when another machine must connect. Windows Firewall and the application's listening address must also permit the connection. Apply changed container settings with `down` followed by `up`.
 
-`SHARED_VM_PATH` is a compile-time environment variable and must contain an absolute path. The repository `.cargo/config.toml` sets its portable default to this checkout's `shared-vm/` directory. Cargo builds that do not discover the repository config must export `SHARED_VM_PATH`; compilation fails with a configuration diagnostic when it is absent.
+The default image is pinned by digest in [config.rs](crates/winvm-infra/src/dockur/config.rs). An explicit `image = "dockurr/windows@sha256:..."` overrides it. Verify an image upgrade on a clone before changing prepared states. The wrapper retains Dockur's KVM/TUN devices, `NET_ADMIN` capability, two-minute shutdown grace period, and QEMU disk defaults. It does not enable privileged Docker mode or add raw QEMU tuning.
 
-## VM lifecycle
+Guest control uses the existing Samba share. Elevated requests and cancellation require HMAC signatures; scripts are included in the signed request, and uploaded contents are checked against signed hashes before installation. The key is stored outside the share and restricted to administrators inside Windows. `guest-setup` temporarily stages this key for trusted initial installation and deletes that staged copy after success. Guest setup disables SMB metadata caching. The host configures Samba without leases, opportunistic locks, or links outside the share so host-written job files become visible promptly. This VM is a development environment, not a hostile-software sandbox.
 
-```sh
-winvm-rs create
-winvm-rs up
-winvm-rs status
-winvm-rs test build/app.exe
-winvm-rs send
-winvm-rs send dist/app.exe
+## Native Windows VM installation
+
+Prepare Rust and MSVC once through guest commands or a checked-in `.cmd` script, then clone that state. For example, after installing the prerequisites:
+
+```bash
+winvm-rs exec -- rustc.exe --version
+winvm-rs exec -- cargo.exe --version
+winvm-rs exec --timeout 1800 -- cargo.exe install just --locked
+winvm-rs exec -- just.exe --version
 winvm-rs down
+winvm-rs state clone app-test rust-ready
+```
+
+For a release under test, replace the Cargo package and version with the actual release. Capture `--json` results when an agent needs to inspect stdout, stderr, and the native exit code. Run Cargo directly; winvm-rs waits on the actual process and owns its descendants, so lingering compiler helper processes cannot keep output pipes open indefinitely. CLI/daemon checks and desktop installer checks remain ordinary commands or scripts.
+
+## Migrating the earlier wrapper
+
+The earlier wrapper's `.winvm-rs/storage` directory is preserved until you explicitly import or remove it. Its unlabelled container is never adopted or stopped implicitly. Use a different container name and control ports while keeping that installation available:
+
+```bash
+export WINVM_RS_HOME="$HOME/.local/share/winvm-toolbox"
+mkdir -p "$WINVM_RS_HOME"
+cat > "$WINVM_RS_HOME/config.toml" <<'TOML'
+container = "winvm-toolbox"
+web_port = 18006
+rdp_port = 13389
+readiness_timeout = 1800
+TOML
+
+docker stop --timeout 120 winvm-rs
+winvm-rs state import existing "$PWD/.winvm-rs/storage"
+winvm-rs guest-setup
 winvm-rs open
 ```
 
-`send [--force] [paths]...` copies regular files and directories into the VM shared root without starting the VM. With no paths, it sends the contents of the directory compiled from `SHARED_VM_PATH`, independent of the invocation directory. Explicit paths remain caller-provided paths. The command uses the live container's `/shared` bind source when discoverable and otherwise uses the configured shared directory. Existing files refresh in place; replacing directories or changing a destination's type requires `--force`.
+Run the printed installer path from an elevated Command Prompt in the imported guest. Setup restarts Windows as the standard user. The original disk remains untouched. Re-run `guest-setup` and its installer when upgrading the embedded guest helper.
 
-`test <artifact>` stops the VM, seeds or restores golden storage, starts the VM, waits for RDP readiness, stages the artifact under `/shared`, and observes the guest runner's exit code and output. Artifact names containing Windows batch metacharacters are rejected before any backend work.
+The old `create` and destructive `test` commands, implicit `send` directory, golden disk restoration, and `WINVM_RS_*` configuration overrides are retired. Use named states, explicit transfers, guest commands, and `config.toml`. `WINVM_RS_HOME` remains the runtime override; `WINVM_RS_INSTALL_ROOT` controls the host Cargo installation root. Previous source is archived at Git tag `archive/before-toolbox`.
 
-`open` creates or starts the VM as needed and opens `http://localhost:<web_port>` in the host browser. `just vm` is its daily-driver shortcut.
+## Development
 
-## Workspace layout
+`just fmt` formats Rust, TOML, and Markdown. `just check` runs formatting, Clippy, ast-grep, and the typed package dependency gate. `just test` and `just coverage` forward selectors directly to Nextest. `xtask` only owns the dependency gate; Cargo, Mise, and the formatters own their native operations.
 
-- `crates/winvm-cli/` is the CLI process root: clap parsing, dispatch, presentation, browser launch, and exit codes.
-- `crates/winvm-application/` owns cqrsy VM operations, typed requests and results, caller-relevant errors, lifecycle and transfer decisions, and `VmClient`.
-- `crates/winvm-infra/` owns dockur configuration and the concrete `VmClient` implementation over Docker, filesystem, socket, and guest-runner effects.
-- `crates/winvm-cli/tests/cli.rs` verifies the executable's help, output, filesystem behavior, diagnostics, and exit codes.
-- `xtask/` owns the Cargo-metadata architecture gate. Native tools own testing, coverage, and installation.
-- `mise.toml` and `mise.lock` own versioned developer-tool convergence; Just owns the stable command surface.
-- `docs/adr/` records architectural decisions. ADR-0001 selects dockur/windows.
+```bash
+just test -p winvm-application
+just coverage -p xtask
+WINVM_RS_LIVE_HOME=/absolute/disposable/home just test-vm
+```
+
+The opt-in live test requires a prepared selected state and leaves it running. It installs a small test executable into a unique user directory and checks real Windows arguments, identity, transfers, UTF-8 scripts, rejected request signatures, altered uploads, process cleanup, GUI launches, and screenshots. Set `WINVM_RS_LIVE_ARTIFACTS` to retain its screenshots. It never resets disks. Default `just test` runs without Docker or a VM.
+
+Developer tooling supports Linux and Windows through Git Bash/MSYS2. VM management runs on local Linux. `just update` refreshes the Cargo-managed installation; `just uninstall` removes it. The retired `just winvm ...`, `just setup-all`, and `just test coverage` spellings are replaced by root recipes, `just bootstrap`, and `just coverage`.
+
+Exit codes remain **0** for success, **1** for operational or guest failure, and **2** for clap usage errors. `--json` emits machine-readable results on stdout and operational errors on stderr; clap usage diagnostics remain text. Foreground guest failures include the native exit code in the JSON result.

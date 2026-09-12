@@ -1,51 +1,34 @@
 # winvm-rs
 
-`winvm-rs` is a standalone Rust CLI: a thin wrapper that spins up a lean Windows 11 VM from Linux for testing release builds of desktop apps (e.g. wne). The VM backend is **dockur/windows** (Docker + KVM, Win11 LTSC; ADR-0001). The process root exposes `create`/`up`/`down`/`status`/`test`/`send`/`open`, cqrsy application operations own those use cases, and the dockur infrastructure adapter supplies VM observations and effects through `VmClient`.
+winvm-rs is a Windows VM toolbox for a local Linux host using Dockur, Docker, and KVM. Preserve disk state by default. Fresh installation, cloning, switching, reset, and deletion are explicit state operations. Keep application-specific release workflows as composable guest commands or scripts.
 
 ## Architecture
 
-- `crates/winvm-cli/src/cli.rs` is the single clap-derive source for help, version, and validation. `crates/winvm-cli/src/main.rs` is the process root: it resolves concrete infrastructure, calls one application operation per command, renders output, and maps failures to exit code 1. `crates/winvm-cli/src/browser.rs` is the host-viewer adapter.
-- `crates/winvm-application/src/vm/` owns request-named cqrsy commands and queries, typed requests/results/errors, VM lifecycle and release-test decisions, shared-folder transfer policy, and the application-facing `VmClient` port. It has no infrastructure or process-root dependencies.
-- `crates/winvm-infra/src/dockur/` owns configuration resolution and the concrete `VmClient` adapter: Docker CLI protocol, host storage effects, readiness probes, shared-directory discovery, and the OEM guest protocol.
-- `xtask/src/architecture.rs` enforces package dependency direction from locked Cargo metadata: application cannot depend on infrastructure or process roots, and infrastructure cannot depend on the process root.
-
-## Exit Codes
-
-| Code | Meaning |
-| -- | -- |
-| 0 | success |
-| 1 | unexpected/internal (any `Err` from `run`) |
-| 2 | usage/bad args (emitted by clap) |
-
-`run` returns `Ok(())` for success. The process root maps application errors to 1, while clap emits 2 for invalid usage; keep 0/1/2 stable as the tool grows.
+- `crates/winvm-cli/src/cli.rs` owns clap definitions. `main.rs` resolves runtime configuration, dispatches operations, renders output, and maps guest or operational failures to exit code 1. Clap owns usage exit code 2.
+- `crates/winvm-application/src/vm/` owns state-change and guest-command decisions, validated names and job IDs, requests, results, and ports. Use qualified cqrsy operation calls.
+- `crates/winvm-infra/src/dockur/` owns local Docker effects, configuration, transactional state storage, and guest protocol files. Container ownership labels and the home lock protect lifecycle/state mutations.
+- `crates/winvm-infra/guest/` is the guest helper and OEM installer. Windows' built-in .NET Framework compiler builds the helper. Keep C# 5 compatibility. Standard commands run as the nonadministrator `winvm`; elevation is explicit SYSTEM execution.
+- `xtask/src/architecture.rs` checks actual Cargo package dependency direction. Application cannot depend on infrastructure or process roots; infrastructure cannot depend on process roots. Keep this gate small.
 
 ## Maintenance
 
-- Setup: `just bootstrap` converges versioned developer tools through Mise, fetches workspace dependencies, and recreates the Claude skill bridge. `just setup` fetches dependencies and refreshes the generated link without invoking Mise.
-- Build: `just build` invokes Cargo directly and writes `target/release/winvm-rs[.exe]`.
-- Run: `just run --help` invokes the release profile through Cargo, which builds only when needed.
-- Test: `just test` forwards native selectors to Nextest; `just coverage` runs cargo-llvm-cov with Nextest. Run `just test` before committing.
-- Format: `just fmt` formats Rust and TOML; `just fmt-check` checks them. `just lint` runs Clippy. `just check` aggregates formatting, Clippy, the WinVM ast-grep rule, and workspace architecture gates.
-- Install the CLI with Cargo: `just install`; refresh: `just update`; remove: `just uninstall`. `WINVM_RS_INSTALL_ROOT` selects the installation root, defaulting to `~/.local`.
-- Just owns the daily command catalog and sequential native gates. Mise owns tool convergence. The only xtask command is `check-architecture`; do not restore wrappers for Cargo, Nextest, formatting, or installation.
-- Cross-platform: Ubuntu 24.04 (primary) + Windows 11 via Git Bash / MSYS2. **No PowerShell** - tooling uses Bash, Mise, Just, and Cargo.
-
-## Repo Skills
-
-The Rust skills below are global (provided by the agent harness) - reference them by name; do NOT vendor them into `.agents/skills/`:
-
-- General Rust skills: `rust-style`, `rust-error-handling`, `rust-type-design`, `rust-generics-traits`, `rust-concurrency`, `rust-performance`, `rust-crates`.
-- Rust CLI building: `rust-cli-tooling`.
-
-## Tool Graduation
-
-If this CLI replaces copied scripts or another implementation, archive the old source before deleting it, keep any parity harness able to read the archived original, and update wrappers/docs before pruning the old deployed location. Keep source-line provenance out of active code; record it in plans, tags, fixtures, or harness metadata instead.
+- `just bootstrap` converges Mise tools and runs setup. `just setup` fetches Cargo dependencies and refreshes the Claude skill bridge.
+- `just build` and `just run ...` use native Cargo release commands. `just install`, `just update`, and `just uninstall` use Cargo's installation model.
+- `just fmt` formats Rust, TOML, and Markdown. `just check` runs formatting, Clippy, ast-grep, and the architecture gate.
+- `just test` forwards arguments directly to Nextest. Use it before committing. Never run `cargo test`.
+- `WINVM_RS_LIVE_HOME=/absolute/disposable/home just test-vm` explicitly exercises a prepared guest. Preserve unrelated VM disks and power states during manual verification.
+- Keep Just recipes as native tool forwarders. xtask only owns repository-specific automation that needs Rust.
 
 ## Rules
 
-- **Linux compatibility is a hard requirement for all tooling/code** - Ubuntu 24.04 is the primary dev host; Windows 11 via Git Bash / MSYS2 is the secondary target. Just recipes are bash/POSIX; **no PowerShell**, no hardcoded `C:\`/`USERPROFILE` paths; the xtask harness and Cargo tests must not assume `.exe` names or a host OS. Fix Windows-only assumptions on sight.
-- **Respond in English.** Code follows Rust conventions.
+- Invoke `technical-writing-voice` before writing any file and `coding-principles` before writing, reviewing, or refactoring code.
+- Commit completed work atomically. Never push.
+- Linux compatibility is required. Developer tooling must also work under Windows Git Bash/MSYS2. No PowerShell, hardcoded Windows host paths, or host `.exe` assumptions. Guest paths are Windows paths and must resolve from guest environment variables.
+- Use runtime `--home`/`WINVM_RS_HOME` configuration; never embed the checkout path in an installed binary.
+- Clone and switch only while stopped. Copy the complete Dockur storage and control key. Do not carry job history into clones, replay requests after a helper restart, or restore disks as a side effect of testing an app.
+- Archive superseded implementations before pruning them. The original wrapper is retained by `archive/before-toolbox`; keep provenance out of active code.
+- Respond in English. Assume this is a solo-dev project with authority for refactors and dependency choices.
 
-## Claude Code skill bridge
+## Claude skill bridge
 
-`.claude/skills` is a generated, gitignored symlink to `.agents/skills` (Claude Code cannot scan `.agents/` natively; Codex reads it directly). `just setup` recreates it with `ln -sfn ../.agents/skills .claude/skills`, and `just bootstrap` runs that setup after Mise converges the tools. If the skills directory was just created, restart Claude Code to pick it up. Portable skills always live in `.agents/skills/` - never as a real `.claude/skills/` directory.
+`.claude/skills` is a generated, ignored symlink to `.agents/skills`. `just setup` recreates it. Portable repository skills belong in `.agents/skills`; global Rust skills come from the harness and must not be vendored.

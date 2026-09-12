@@ -7,9 +7,8 @@ publish.workspace = true
 [dependencies]
 cqrsy.workspace = true
 thiserror.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
+serde.workspace = true
+nutype.workspace = true
 
 [lints]
 workspace = true

@@ -72,6 +72,10 @@ check: fmt-check lint check-architecture
 test *args:
     @cargo nextest run "$@"
 
+# Exercise a prepared disposable VM selected by WINVM_RS_LIVE_HOME.
+test-vm *args:
+    @cargo nextest run --run-ignored only -p winvm-rs --test vm_smoke "$@"
+
 # Collect coverage and remove instrumented build artifacts.
 coverage *args:
     @cargo llvm-cov nextest "$@"

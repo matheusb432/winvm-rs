@@ -1,232 +1,399 @@
-use std::{fs, path::Path};
-
 use assert_cmd::Command;
 use predicates::str::contains;
-use tempfile::TempDir;
 
 fn winvm() -> Command {
-    let mut cmd = Command::new(env!("CARGO_BIN_EXE_winvm-rs"));
-    for key in [
-        "WINVM_RS_CONFIG",
-        "WINVM_RS_VERSION",
-        "WINVM_RS_RAM",
-        "WINVM_RS_CPUS",
-        "WINVM_RS_DISK",
-        "WINVM_RS_NAME",
-        "WINVM_RS_STORAGE_DIR",
-        "WINVM_RS_SHARED_DIR",
-        "WINVM_RS_OEM_DIR",
-        "WINVM_RS_GOLDEN_DIR",
-        "WINVM_RS_KVM_PATH",
-        "WINVM_RS_WEB_PORT",
-        "WINVM_RS_RDP_PORT",
-        "WINVM_RS_READINESS_TIMEOUT_SECS",
-        "WINVM_RS_TEST_TIMEOUT_SECS",
+    Command::new(env!("CARGO_BIN_EXE_winvm-rs"))
+}
+
+#[test]
+fn usage_errors_do_not_resolve_configuration() {
+    for arguments in [
+        vec![],
+        vec!["unknown"],
+        vec!["state", "reset", "default"],
+        vec!["state", "reset", "default", "--fresh", "--from", "base"],
+        vec!["exec"],
+        vec!["exec", "--timeout", "0", "--", "whoami"],
+        vec!["exec", "--timeout", "18446744073709551615", "--", "whoami"],
+        vec!["jobs", "show", "../escape"],
     ] {
-        cmd.env_remove(key);
+        winvm()
+            .args(arguments)
+            .env("WINVM_RS_HOME", "invalid-relative-home")
+            .assert()
+            .code(2);
     }
-    cmd.env(
-        "WINVM_RS_CONFIG",
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/default-config.toml"),
-    );
-    cmd
-}
-
-fn isolated_winvm() -> std::io::Result<(Command, TempDir)> {
-    let directory = TempDir::new()?;
-    let mut command = winvm();
-    command.current_dir(directory.path());
-    Ok((command, directory))
 }
 
 #[test]
-fn version_flag_succeeds() {
-    winvm().arg("--version").assert().success();
-}
-
-#[test]
-fn compiled_shared_vm_path_is_absolute() {
-    assert!(
-        Path::new(env!(
-            "SHARED_VM_PATH",
-            "SHARED_VM_PATH must be set at compile time to the shared-vm directory"
-        ))
-        .is_absolute()
-    );
-}
-
-#[test]
-fn no_args_fails_with_usage() {
-    winvm().assert().failure().code(2);
-}
-
-#[test]
-fn help_lists_the_lifecycle_commands() {
+fn help_describes_toolbox_commands() {
     winvm()
         .arg("--help")
         .assert()
         .success()
-        .stdout(contains("create"))
-        .stdout(contains("up"))
-        .stdout(contains("down"))
-        .stdout(contains("status"))
-        .stdout(contains("test"))
-        .stdout(contains("send"))
-        .stdout(contains("open"));
+        .stdout(contains("state"))
+        .stdout(contains("exec"))
+        .stdout(contains("jobs"))
+        .stdout(contains("screenshot"));
+    winvm().arg("--version").assert().success();
 }
 
 #[test]
-fn unknown_command_is_a_usage_error() {
-    winvm().arg("bogus").assert().failure().code(2);
-}
-
-#[test]
-fn create_fails_clearly_when_kvm_is_unavailable() {
-    let (mut command, _directory) = isolated_winvm().unwrap();
-    command
-        .arg("create")
-        .env("WINVM_RS_KVM_PATH", "/definitely/not/dev/kvm")
-        .assert()
-        .failure()
-        .code(1)
-        .stderr(contains("KVM acceleration unavailable"));
-}
-
-#[test]
-fn status_fails_clearly_when_docker_is_unavailable() {
-    let (mut command, _directory) = isolated_winvm().unwrap();
-    command
-        .arg("status")
-        .env("PATH", "")
-        .assert()
-        .failure()
-        .code(1)
-        .stderr(contains("backend tool not found on PATH: docker"));
-}
-
-#[test]
-fn test_requires_an_artifact_path() {
-    winvm().arg("test").assert().failure().code(2);
-}
-
-#[test]
-fn test_with_missing_artifact_fails_before_backend_work() {
-    let (mut command, _directory) = isolated_winvm().unwrap();
-    command
-        .args(["test", "build/app.exe"])
-        .assert()
-        .failure()
-        .code(1)
-        .stderr(contains("artifact not found"));
-}
-
-#[test]
-fn send_copies_file_and_prints_guest_location_without_backend_work() {
-    let directory = TempDir::new().unwrap();
-    let source = directory.path().join("app.exe");
-    fs::write(&source, "binary").unwrap();
-    let shared = directory.path().join("shared");
-
+fn configuration_errors_are_json_on_stderr_only() {
     winvm()
-        .args(["send", source.to_str().unwrap()])
-        .current_dir(directory.path())
-        .env("WINVM_RS_SHARED_DIR", &shared)
-        .env("PATH", "")
+        .args(["--home", "relative", "--json", "status"])
         .assert()
-        .success()
-        .stdout(contains("sent app.exe -> Desktop\\Shared\\app.exe"))
-        .stdout(contains("guest root: \\\\host.lan\\Data"));
-
-    assert_eq!(
-        fs::read_to_string(shared.join("app.exe")).unwrap(),
-        "binary"
-    );
+        .code(1)
+        .stdout("")
+        .stderr(contains("\"error\":"))
+        .stderr(contains("absolute directory"));
 }
 
-#[test]
-fn send_without_paths_ignores_the_working_directory() {
-    let directory = TempDir::new().unwrap();
-    let working_directory_source = directory.path().join("shared-vm");
-    fs::create_dir_all(&working_directory_source).unwrap();
-    let shared = directory.path().join("shared");
-    fs::write(&shared, "block destination writes").unwrap();
+#[cfg(target_os = "linux")]
+mod linux {
+    use std::{
+        fs,
+        os::unix::fs::PermissionsExt,
+        path::Path,
+        thread,
+        time::{Duration, Instant},
+    };
 
-    let output = winvm()
-        .arg("send")
-        .current_dir(directory.path())
-        .env("WINVM_RS_SHARED_DIR", &shared)
-        .env("PATH", "")
-        .output()
+    use serde_json::{Value, json};
+    use tempfile::TempDir;
+
+    use super::*;
+
+    struct Home {
+        root: TempDir,
+    }
+
+    impl Home {
+        fn new() -> std::io::Result<Self> {
+            let root = tempfile::tempdir()?;
+            fs::write(root.path().join("config.toml"), "container = 'test-vm'")?;
+            let bins = root.path().join("bin");
+            fs::create_dir(&bins)?;
+            let docker = bins.join("docker");
+            fs::write(
+                &docker,
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$WINVM_TEST_HOME/docker-calls\"\ncase \"$1\" in\ninspect) if [ \"$2\" = foreign ]; then cat \"$WINVM_TEST_HOME/foreign.json\"; elif [ -f \"$WINVM_TEST_HOME/container.json\" ]; then cat \"$WINVM_TEST_HOME/container.json\"; else echo 'No such container' >&2; exit 1; fi;;\nps) if [ -f \"$WINVM_TEST_HOME/foreign.json\" ]; then printf foreign; fi;;\nexec) printf ready;;\nrm) rm \"$WINVM_TEST_HOME/container.json\";;\n*) echo 'unexpected Docker mutation' >&2; exit 1;;\nesac\n",
+            )?;
+            fs::set_permissions(docker, fs::Permissions::from_mode(0o755))?;
+            Ok(Self { root })
+        }
+
+        fn command(&self) -> Command {
+            let mut command = winvm();
+            command
+                .arg("--home")
+                .arg(self.root.path())
+                .arg("--json")
+                .env("WINVM_TEST_HOME", self.root.path())
+                .env("DOCKER_HOST", "unix:///test")
+                .env_remove("DOCKER_CONTEXT")
+                .env(
+                    "PATH",
+                    format!("{}:/usr/bin:/bin", self.root.path().join("bin").display()),
+                );
+            command
+        }
+
+        fn create(&self, name: &str) {
+            self.command()
+                .args(["state", "create", name])
+                .assert()
+                .success();
+        }
+
+        fn state(&self, name: &str) -> std::path::PathBuf {
+            self.root.path().join("states").join(name)
+        }
+
+        fn running(&self, name: &str, owner: &Path) -> std::io::Result<()> {
+            fs::write(self.root.path().join("container.json"), json!([{
+                "State": {"Running": true, "Status": "running"},
+                "Config": {"Labels": {"io.winvm-rs.home": owner}},
+                "Mounts": [{"Source": self.state(name).join("storage"), "Destination": "/storage"}]
+            }]).to_string())
+        }
+    }
+
+    #[test]
+    fn named_states_copy_complete_storage_and_preserve_the_source() {
+        let home = Home::new().unwrap();
+        home.create("base");
+        for (file, value) in [
+            ("data.img", "disk"),
+            ("windows.vars", "firmware"),
+            ("windows.mac", "identity"),
+        ] {
+            fs::write(home.state("base").join("storage").join(file), value).unwrap();
+        }
+        home.command()
+            .args(["state", "clone", "base", "work"])
+            .assert()
+            .success();
+        assert_eq!(
+            fs::read(home.state("base").join("key")).unwrap(),
+            fs::read(home.state("work").join("key")).unwrap()
+        );
+        assert_eq!(
+            fs::read_to_string(home.state("work").join("storage/windows.vars")).unwrap(),
+            "firmware"
+        );
+        home.command()
+            .args(["state", "use", "work"])
+            .assert()
+            .success();
+        home.command()
+            .args(["state", "reset", "work", "--fresh"])
+            .assert()
+            .success();
+        assert!(!home.state("work").join("storage/data.img").exists());
+        assert_eq!(
+            fs::read_to_string(home.state("base").join("storage/data.img")).unwrap(),
+            "disk"
+        );
+        assert_eq!(
+            fs::read_to_string(home.root.path().join("selected")).unwrap(),
+            "work"
+        );
+        home.command()
+            .args(["state", "reset", "work", "--from", "base"])
+            .assert()
+            .success();
+        assert_eq!(
+            fs::read_to_string(home.state("work").join("storage/windows.mac")).unwrap(),
+            "identity"
+        );
+        home.command()
+            .args(["state", "remove", "work"])
+            .assert()
+            .code(1)
+            .stderr(contains("select another state"));
+    }
+
+    #[test]
+    fn a_running_vm_blocks_disk_mutations_without_touching_storage() {
+        let home = Home::new().unwrap();
+        home.create("base");
+        home.create("other");
+        home.running("base", home.root.path()).unwrap();
+        for arguments in [
+            vec!["state", "use", "other"],
+            vec!["state", "clone", "base", "copy"],
+            vec!["state", "reset", "base", "--fresh"],
+            vec!["state", "remove", "other"],
+        ] {
+            home.command()
+                .args(arguments)
+                .assert()
+                .code(1)
+                .stderr(contains("stop the VM"));
+        }
+        assert!(!home.state("copy").exists());
+        assert_eq!(
+            fs::read_to_string(home.root.path().join("selected")).unwrap(),
+            "base"
+        );
+        assert!(home.state("other").is_dir());
+        let calls = fs::read_to_string(home.root.path().join("docker-calls")).unwrap();
+        assert!(
+            !calls
+                .lines()
+                .any(|line| line.starts_with("rm ") || line.starts_with("stop "))
+        );
+    }
+
+    #[test]
+    fn failed_clone_leaves_the_existing_state_and_selection_intact() {
+        let home = Home::new().unwrap();
+        home.create("base");
+        home.create("work");
+        fs::write(home.state("work").join("storage/data.img"), "keep").unwrap();
+        let copier = home.root.path().join("bin/cp");
+        fs::write(
+            &copier,
+            "#!/bin/sh\necho 'simulated full disk' >&2\nexit 1\n",
+        )
         .unwrap();
-    let stderr = String::from_utf8(output.stderr).unwrap();
+        fs::set_permissions(copier, fs::Permissions::from_mode(0o755)).unwrap();
+        home.command()
+            .args(["state", "reset", "work", "--from", "base"])
+            .assert()
+            .code(1)
+            .stderr(contains("simulated full disk"));
+        assert_eq!(
+            fs::read_to_string(home.state("work").join("storage/data.img")).unwrap(),
+            "keep"
+        );
+        assert_eq!(
+            fs::read_to_string(home.root.path().join("selected")).unwrap(),
+            "base"
+        );
+    }
 
-    assert_eq!(output.status.code(), Some(1));
-    assert!(!stderr.contains(&working_directory_source.display().to_string()));
-    assert!(
-        stderr.contains(env!(
-            "SHARED_VM_PATH",
-            "SHARED_VM_PATH must be set at compile time to the shared-vm directory"
-        )) || stderr.contains(&shared.display().to_string())
-    );
-}
+    #[test]
+    fn runtime_home_works_from_an_unrelated_directory_without_docker() {
+        let home = Home::new().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        home.command()
+            .args(["state", "create", "fresh"])
+            .current_dir(elsewhere.path())
+            .env("PATH", "")
+            .assert()
+            .success();
+        home.command()
+            .args(["state", "list"])
+            .current_dir(elsewhere.path())
+            .env("PATH", "")
+            .assert()
+            .success()
+            .stdout(contains("fresh"));
+        assert!(home.state("fresh").join("storage").is_dir());
+        assert!(!elsewhere.path().join(".winvm-rs").exists());
+    }
 
-#[test]
-fn send_replaces_existing_file_destination_without_force() {
-    let directory = TempDir::new().unwrap();
-    let source = directory.path().join("app.exe");
-    fs::write(&source, "new").unwrap();
-    let shared = directory.path().join("shared");
-    fs::create_dir_all(&shared).unwrap();
-    fs::write(shared.join("app.exe"), "old").unwrap();
+    #[test]
+    fn legacy_containers_are_never_adopted_or_stopped_implicitly() {
+        let home = Home::new().unwrap();
+        home.create("base");
+        home.running("base", Path::new("/some/other/home")).unwrap();
+        home.command()
+            .arg("down")
+            .assert()
+            .code(1)
+            .stderr(contains("belongs to another home"));
+        assert!(
+            !fs::read_to_string(home.root.path().join("docker-calls"))
+                .unwrap()
+                .contains("stop")
+        );
+    }
 
-    winvm()
-        .args(["send", source.to_str().unwrap()])
-        .current_dir(directory.path())
-        .env("WINVM_RS_SHARED_DIR", &shared)
-        .env("PATH", "")
-        .assert()
-        .success()
-        .stdout(contains("sent app.exe -> Desktop\\Shared\\app.exe"));
+    #[test]
+    fn invalid_guest_input_does_not_start_windows() {
+        let home = Home::new().unwrap();
+        home.create("base");
+        for arguments in [
+            vec!["script", "invalid.txt"],
+            vec!["script", "setup.cmd", "--", "%PATH%"],
+            vec!["get", "", "download"],
+        ] {
+            home.command().args(arguments).assert().code(1);
+        }
+        assert!(!home.root.path().join("docker-calls").exists());
+    }
 
-    assert_eq!(fs::read_to_string(shared.join("app.exe")).unwrap(), "new");
-}
+    #[test]
+    fn startup_refuses_storage_mounted_by_another_container_before_changing_session() {
+        let home = Home::new().unwrap();
+        home.create("base");
+        home.running("base", home.root.path()).unwrap();
+        fs::rename(
+            home.root.path().join("container.json"),
+            home.root.path().join("foreign.json"),
+        )
+        .unwrap();
+        let control = home.state("base").join("shared/.winvm");
+        fs::create_dir_all(&control).unwrap();
+        fs::write(control.join("session"), "active-session").unwrap();
+        home.command()
+            .arg("up")
+            .assert()
+            .code(1)
+            .stderr(contains("mounted by a running container"));
+        assert_eq!(
+            fs::read_to_string(control.join("session")).unwrap(),
+            "active-session"
+        );
+        assert!(
+            !fs::read_to_string(home.root.path().join("docker-calls"))
+                .unwrap()
+                .lines()
+                .any(|line| line.starts_with("run "))
+        );
+    }
 
-#[test]
-fn zero_cpu_configuration_fails_before_backend_work() {
-    let (mut command, _directory) = isolated_winvm().unwrap();
-    command
-        .arg("status")
-        .env("WINVM_RS_CPUS", "0")
-        .env("PATH", "")
-        .assert()
-        .failure()
-        .code(1)
-        .stderr(contains("WINVM_RS_CPUS must be a non-zero number"));
-}
+    #[test]
+    fn viewer_uses_the_configured_address_and_maps_unspecified_to_loopback() {
+        let home = Home::new().unwrap();
+        for (bind, address) in [("127.0.0.2", "127.0.0.2"), ("0.0.0.0", "127.0.0.1")] {
+            fs::write(
+                home.root.path().join("config.toml"),
+                format!("bind = '{bind}'\nweb_port = 18006\n"),
+            )
+            .unwrap();
+            home.command()
+                .arg("status")
+                .assert()
+                .success()
+                .stdout(contains(format!("http://{address}:18006")));
+        }
+    }
 
-#[test]
-fn release_artifact_rejects_windows_command_metacharacters() {
-    let (mut command, _directory) = isolated_winvm().unwrap();
-    command
-        .args(["test", "build/app%PATH%.exe"])
-        .env("PATH", "")
-        .assert()
-        .failure()
-        .code(1)
-        .stderr(contains(
-            "artifact name contains Windows command metacharacters",
-        ));
-}
-
-#[test]
-fn broad_storage_directory_configuration_is_rejected() {
-    let (mut command, _directory) = isolated_winvm().unwrap();
-    command
-        .arg("status")
-        .env("WINVM_RS_STORAGE_DIR", "/")
-        .env("PATH", "")
-        .assert()
-        .failure()
-        .code(1)
-        .stderr(contains("invalid storage_dir"));
+    #[test]
+    fn guest_arguments_results_and_exit_codes_survive_the_cli_boundary() {
+        let home = Home::new().unwrap();
+        home.create("base");
+        home.running("base", home.root.path()).unwrap();
+        let control = home.state("base").join("shared/.winvm");
+        fs::create_dir_all(control.join("jobs")).unwrap();
+        fs::write(control.join("session"), "boot-one").unwrap();
+        fs::write(
+            control.join("heartbeat-user.json"),
+            json!({"session":"boot-one", "instance":"agent-one", "protocol":3,"elevated":false})
+                .to_string(),
+        )
+        .unwrap();
+        let worker_control = control.clone();
+        let worker = thread::spawn(move || {
+            let path = pending_job(&worker_control).unwrap();
+            let request: Value =
+                serde_json::from_slice(&fs::read(path.join("request.json")).unwrap()).unwrap();
+            assert_eq!(
+                request["arguments"],
+                json!(["a b", "quote\"", "$HOME", "--flag"])
+            );
+            assert_eq!(request["elevated"], false);
+            assert_eq!(request["session"], "boot-one");
+            fs::write(path.join("stdout"), "native output\n").unwrap();
+            fs::write(path.join("stderr"), "native error\n").unwrap();
+            fs::write(path.join("result.json"), json!({"id": request["id"],"phase":"exited","exit_code":7,"pid":42,"user":"TEST\\winvm","elevated":false,"error":null}).to_string()).unwrap();
+        });
+        home.command()
+            .args([
+                "exec",
+                "--",
+                "program.exe",
+                "a b",
+                "quote\"",
+                "$HOME",
+                "--flag",
+            ])
+            .assert()
+            .code(1)
+            .stdout(contains("native output"))
+            .stdout(contains("\"exit_code\":7"));
+        worker.join().unwrap();
+    }
+    fn pending_job(control: &Path) -> std::io::Result<std::path::PathBuf> {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let paths = fs::read_dir(control.join("jobs"))?
+                .map(|entry| entry.map(|entry| entry.path()))
+                .collect::<std::io::Result<Vec<_>>>()?;
+            if let Some(path) = paths.into_iter().find(|path| path.join("ready").exists()) {
+                return Ok(path);
+            }
+            if Instant::now() >= deadline {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "CLI did not submit a job",
+                ));
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
 }

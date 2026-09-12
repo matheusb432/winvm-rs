@@ -22,6 +22,9 @@ toml = "1.1.2"
 assert_cmd = "2"
 predicates = "3"
 tempfile = "3.27.0"
+nutype = { version = "0.7.0", features = ["serde"] }
+hmac = "0.13.0"
+sha2 = "0.11.0"
 
 [profile.release]
 strip = true
