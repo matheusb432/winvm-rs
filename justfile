@@ -39,15 +39,17 @@ vm:
 help:
     cargo run --quiet --release -p winvm-rs -- --help
 
-# Format Rust and TOML.
+# Format Rust, TOML, and Markdown.
 fmt:
     RUST_LOG=warn taplo fmt
     cargo fmt --all
+    rumdl fmt README.md AGENTS.md
 
 # Check formatting without changing files.
 fmt-check:
     RUST_LOG=warn taplo fmt --check
     cargo fmt --all --check
+    rumdl fmt --check README.md AGENTS.md
 
 # Run Clippy across the workspace.
 lint:
