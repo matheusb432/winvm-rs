@@ -74,9 +74,11 @@ fn run(cli: Cli) -> Result<()> {
 }
 
 fn configured_vm() -> Result<Dockur> {
-    Ok(Dockur::new(DockurConfig::resolve_in(PathBuf::from(env!(
-        "CARGO_MANIFEST_DIR"
-    )))?))
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(2)
+        .context("CLI package is outside its workspace")?;
+    Ok(Dockur::new(DockurConfig::resolve_in(root.to_path_buf())?))
 }
 
 const fn status_label(status: VmStatus) -> &'static str {

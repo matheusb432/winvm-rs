@@ -4,7 +4,7 @@
 
 ## Architecture
 
-- `src/cli.rs` is the single clap-derive source for help, version, and validation. `src/main.rs` is the process root: it resolves concrete infrastructure, calls one application operation per command, renders output, and maps failures to exit code 1. `src/browser.rs` is the host-viewer adapter.
+- `crates/winvm-cli/src/cli.rs` is the single clap-derive source for help, version, and validation. `crates/winvm-cli/src/main.rs` is the process root: it resolves concrete infrastructure, calls one application operation per command, renders output, and maps failures to exit code 1. `crates/winvm-cli/src/browser.rs` is the host-viewer adapter.
 - `crates/winvm-application/src/vm/` owns request-named cqrsy commands and queries, typed requests/results/errors, VM lifecycle and release-test decisions, shared-folder transfer policy, and the application-facing `VmClient` port. It has no infrastructure or process-root dependencies.
 - `crates/winvm-infra/src/dockur/` owns configuration resolution and the concrete `VmClient` adapter: Docker CLI protocol, host storage effects, readiness probes, shared-directory discovery, and the OEM guest protocol.
 - `xtask/src/architecture.rs` enforces package dependency direction from locked Cargo metadata: application cannot depend on infrastructure or process roots, and infrastructure cannot depend on the process root.
@@ -21,13 +21,13 @@
 
 ## Maintenance
 
-- Setup: `just bootstrap` converges versioned developer tools through Mise, fetches workspace dependencies, and recreates the Claude skill bridge. `just setup-all` is its compatibility alias; `just setup` fetches dependencies and refreshes the generated link without invoking Mise.
+- Setup: `just bootstrap` converges versioned developer tools through Mise, fetches workspace dependencies, and recreates the Claude skill bridge. `just setup` fetches dependencies and refreshes the generated link without invoking Mise.
 - Build: `just build` invokes Cargo directly and writes `target/release/winvm-rs[.exe]`.
 - Run: `just run --help` invokes the release profile through Cargo, which builds only when needed.
-- Test: `just test` runs the Cargo workspace through `xtk_test`. Explicit Cargo package and target selectors stay focused. Run it before committing.
+- Test: `just test` forwards native selectors to Nextest; `just coverage` runs cargo-llvm-cov with Nextest. Run `just test` before committing.
 - Format: `just fmt` formats Rust and TOML; `just fmt-check` checks them. `just lint` runs Clippy. `just check` aggregates formatting, Clippy, the WinVM ast-grep rule, and workspace architecture gates.
-- Install the global shim: `just install`; refresh after a rebuild: `just update`; remove: `just uninstall`.
-- Just recipes are modular: root recipes are daily-driver forwarders; trivial `just winvm ...` commands invoke their native tools, while xtask owns bounded test execution, installation effects, and the architecture gate. Mise owns developer-tool convergence. Keep recipe bodies as thin forwarders.
+- Install the CLI with Cargo: `just install`; refresh: `just update`; remove: `just uninstall`. `WINVM_RS_INSTALL_ROOT` selects the installation root, defaulting to `~/.local`.
+- Just owns the daily command catalog and sequential native gates. Mise owns tool convergence. The only xtask command is `check-architecture`; do not restore wrappers for Cargo, Nextest, formatting, or installation.
 - Cross-platform: Ubuntu 24.04 (primary) + Windows 11 via Git Bash / MSYS2. **No PowerShell** - tooling uses Bash, Mise, Just, and Cargo.
 
 ## Repo Skills

@@ -6,29 +6,25 @@ The CLI supports `create`, `up`, `down`, `status`, `test`, `send`, and `open`. R
 
 ## Requirements
 
-Development requires Mise and GitHub SSH access for the tagged cqrsy dependency. Mise installs the pinned Rust, Just, Taplo, ast-grep, and cargo-llvm-cov tools. Runtime VM commands also require Docker and `/dev/kvm`. Ubuntu 24.04 is the primary host. Windows 11 through Git Bash or MSYS2 is the secondary target.
-
-Converge developer tools and generated integration links:
+Development uses Mise to select stable Rust, a pinned nightly formatter, Just, Taplo, ast-grep, Nextest, and cargo-llvm-cov. VM management requires a local Linux host with Docker and KVM. Developer commands also work in Windows Git Bash or MSYS2.
 
 ```sh
-just bootstrap
-```
-
-## Build and verify
-
-```sh
-just build       # build target/release/winvm-rs[.exe]
-just test        # run workspace tests through xtk-test
+just bootstrap   # converge developer tools and hydrate the checkout
+just setup       # fetch dependencies using tools already installed
+just build       # build the release CLI
+just test        # run Nextest
+just coverage    # collect coverage, then clean instrumented artifacts
 just fmt         # format Rust and TOML
-just fmt-check   # check Rust and TOML formatting
-just lint        # run Clippy with warnings denied
-just check       # run formatting, Clippy, ast-grep, and architecture gates
-just run --help  # run the release profile, building when needed
+just check       # check formatting, Clippy, syntax rules, and dependencies
+just ship        # check, test, and build the release CLI
+just run --help
 ```
 
-`just test <cargo-arguments>` preserves explicit Cargo package and manifest scopes, so `just test --package xtask` stays package-focused. Without an explicit package scope, the workspace remains the default. `just test coverage <cargo-llvm-cov-arguments>` applies the same scope rule and forwards coverage arguments in order.
+`just test` and `just coverage` forward native Nextest selectors unchanged. For example, `just test -p winvm-infra` selects the infrastructure package. `just fix` applies machine-applicable Clippy repairs and formats the result.
 
-Install or refresh the executable with `just install` or `just update`. Remove it with `just uninstall`. `WINVM_RS_BINDIR` overrides the default `~/.local/bin` destination.
+`just install` and `just update` use `cargo install --path crates/winvm-cli`. `WINVM_RS_INSTALL_ROOT` selects the install root, defaulting to `~/.local`, with executables under its `bin/` directory. `just uninstall` removes the Cargo-managed installation. This replaces the earlier `WINVM_RS_BINDIR` setting and custom copy/uninstall machinery.
+
+The redundant `just winvm ...`, `just setup-all`, and `just test coverage` commands are retired. Use the root recipes, `just bootstrap`, and `just coverage`, respectively. The previous implementation is archived at Git tag `archive/before-toolbox`.
 
 ## Configuration
 
@@ -75,10 +71,10 @@ winvm-rs open
 
 ## Workspace layout
 
-- `src/` is the CLI process root: clap parsing, dispatch, presentation, browser launch, and exit codes.
+- `crates/winvm-cli/` is the CLI process root: clap parsing, dispatch, presentation, browser launch, and exit codes.
 - `crates/winvm-application/` owns cqrsy VM operations, typed requests and results, caller-relevant errors, lifecycle and transfer decisions, and `VmClient`.
 - `crates/winvm-infra/` owns dockur configuration and the concrete `VmClient` implementation over Docker, filesystem, socket, and guest-runner effects.
-- `tests/cli.rs` verifies the executable's help, output, filesystem behavior, diagnostics, and exit codes.
-- `xtask/` owns bounded test execution, install effects, and the Cargo-metadata architecture gate.
+- `crates/winvm-cli/tests/cli.rs` verifies the executable's help, output, filesystem behavior, diagnostics, and exit codes.
+- `xtask/` owns the Cargo-metadata architecture gate. Native tools own testing, coverage, and installation.
 - `mise.toml` and `mise.lock` own versioned developer-tool convergence; Just owns the stable command surface.
 - `docs/adr/` records architectural decisions. ADR-0001 selects dockur/windows.

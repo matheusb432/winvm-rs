@@ -34,14 +34,14 @@ pub fn execute(_: StartVm, client: &impl VmClient) -> Result<(), StartVmError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vm::test_support::TestVmClient;
+    use crate::vm::{start_vm, test_support::TestVmClient};
 
     #[test]
     fn start_transitions_non_running_container_states_to_running() {
         for container_state in [VmContainerState::Stopped, VmContainerState::Unknown] {
             let client = TestVmClient::new(container_state);
 
-            execute(StartVm, &client).unwrap();
+            start_vm::execute(StartVm, &client).unwrap();
 
             assert_eq!(client.container_state(), VmContainerState::Running);
         }
@@ -51,7 +51,7 @@ mod tests {
     fn start_rejects_an_absent_vm() {
         let client = TestVmClient::new(VmContainerState::NotCreated);
 
-        let error = execute(StartVm, &client).unwrap_err();
+        let error = start_vm::execute(StartVm, &client).unwrap_err();
 
         assert!(matches!(error, StartVmError::NotCreated));
         assert_eq!(client.container_state(), VmContainerState::NotCreated);

@@ -344,15 +344,16 @@ impl DockurConfig {
             ("golden_dir", self.golden_directory()),
         ];
         for (index, &(first_name, first)) in directories.iter().enumerate() {
-            for &(second_name, second) in &directories[index + 1..] {
-                if first.starts_with(second) || second.starts_with(first) {
-                    return Err(ResolveDockurConfigError::OverlappingDirectories {
-                        first_name,
-                        first: first.to_path_buf(),
-                        second_name,
-                        second: second.to_path_buf(),
-                    });
-                }
+            if let Some(&(second_name, second)) = directories[index + 1..]
+                .iter()
+                .find(|(_, second)| first.starts_with(second) || second.starts_with(first))
+            {
+                return Err(ResolveDockurConfigError::OverlappingDirectories {
+                    first_name,
+                    first: first.to_path_buf(),
+                    second_name,
+                    second: second.to_path_buf(),
+                });
             }
         }
         Ok(())

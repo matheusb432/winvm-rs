@@ -1,73 +1,91 @@
 set shell := ["bash", "-eu", "-o", "pipefail", "-c"]
 set windows-shell := ["bash", "-eu", "-o", "pipefail", "-c"]
-
-mod winvm 'just/winvm.justfile'
+set positional-arguments
 
 _default:
     @just --list --unsorted
 
-# Report missing Mise-managed tools without changing the host.
+# Report missing tools declared by this checkout.
 doctor:
     @mise ls --local --missing --locked --no-header
 
-# Converge the development environment through Mise.
+# Converge developer tools, then hydrate the checkout.
 bootstrap *args:
-    mise bootstrap --yes {{ args }}
+    mise bootstrap --yes "$@"
 
-# Fetch workspace dependencies and refresh generated local setup.
+# Fetch dependencies and refresh the generated Claude skill bridge.
 setup *args:
-    cargo fetch {{ args }}
+    cargo fetch "$@"
     mkdir -p .claude
     ln -sfn ../.agents/skills .claude/skills
 
-# Spin up the Windows VM and open it in the browser to use like an end-user.
-vm:
-    just winvm vm
-
-# Print the winvm-rs command reference.
-help:
-    just winvm help
-
-# Build the release binary at target/release/winvm-rs[.exe].
+# Build the release CLI.
 build:
-    just winvm build
+    cargo build --release -p winvm-rs
 
-# Format Rust and TOML in place.
-fmt:
-    just winvm fmt
-
-# Check Rust and TOML formatting without writing.
-fmt-check:
-    just winvm fmt-check
-
-# Run Clippy across every Rust workspace target with warnings denied.
-lint:
-    just winvm lint
-
-# Run all read-only formatting, lint, ast-grep, and architecture checks.
-check:
-    just winvm check
-
-# Run workspace tests, or use `just test coverage`; both preserve focused selectors.
-test *args:
-    just winvm test {{ args }}
-
-# Run the release binary, building it first when missing.
+# Run the release CLI, building when needed.
 run *args:
-    just winvm run {{ args }}
+    cargo run --quiet --release -p winvm-rs -- "$@"
 
-# Install or refresh the binary on PATH (Linux; Windows via Git Bash).
-install:
-    just winvm install
+# Start the Windows VM.
+up:
+    cargo run --quiet --release -p winvm-rs -- up
 
-# Remove the installed binary. Add --remove-config to also delete winvm-rs.toml/secrets.
+# Open the Windows desktop.
+vm:
+    cargo run --quiet --release -p winvm-rs -- open
+
+# Show the CLI command reference.
+help:
+    cargo run --quiet --release -p winvm-rs -- --help
+
+# Format Rust and TOML.
+fmt:
+    RUST_LOG=warn taplo fmt
+    cargo fmt --all
+
+# Check formatting without changing files.
+fmt-check:
+    RUST_LOG=warn taplo fmt --check
+    cargo fmt --all --check
+
+# Run Clippy across the workspace.
+lint:
+    cargo clippy --workspace --all-targets -- -D warnings
+
+# Apply machine-applicable Clippy repairs, then format.
+fix *args:
+    cargo clippy --fix --workspace --all-targets --allow-dirty "$@"
+    just fmt
+
+# Check package dependency direction.
+check-architecture:
+    cargo run --quiet -p xtask -- check-architecture
+
+# Run all read-only quality gates.
+check: fmt-check lint check-architecture
+    ast-grep scan
+
+# Run tests; forward Nextest selectors unchanged.
+test *args:
+    @cargo nextest run "$@"
+
+# Collect coverage and remove instrumented build artifacts.
+coverage *args:
+    @cargo llvm-cov nextest "$@"
+    @cargo clean --target-dir target/llvm-cov-target
+
+# Verify the checkout and build release artifacts.
+ship: check test build
+
+# Install the CLI under WINVM_RS_INSTALL_ROOT or ~/.local.
+install *args:
+    cargo install --path crates/winvm-cli --root "${WINVM_RS_INSTALL_ROOT:-$HOME/.local}" --force "$@"
+
+# Refresh the installed CLI.
+update *args:
+    just install "$@"
+
+# Remove the Cargo-managed CLI installation.
 uninstall *args:
-    just winvm uninstall {{ args }}
-
-# Rebuild and refresh the installed binary in place.
-update:
-    just winvm update
-
-# Compatibility alias for full developer-environment convergence.
-setup-all *args:
-    just bootstrap {{ args }}
+    cargo uninstall --root "${WINVM_RS_INSTALL_ROOT:-$HOME/.local}" winvm-rs "$@"

@@ -172,6 +172,7 @@ mod tests {
 
     use super::*;
     use crate::vm::{
+        test_release,
         test_support::TestVmClient,
         vm_client::{GuestTestResult, VmStorageObservation},
     };
@@ -199,7 +200,7 @@ mod tests {
             )
             .with_release_test_result(GuestTestResult::new(0, String::new(), String::new()));
 
-        execute(TestRelease::try_new(artifact.clone()).unwrap(), &client).unwrap();
+        test_release::execute(TestRelease::try_new(artifact.clone()).unwrap(), &client).unwrap();
 
         assert_eq!(client.container_state(), VmContainerState::Running);
         assert!(client.storage_is_golden());
@@ -215,7 +216,8 @@ mod tests {
             .with_guest_ready()
             .with_release_test_result(GuestTestResult::new(7, "out".to_owned(), "boom".to_owned()));
 
-        let error = execute(TestRelease::try_new(artifact).unwrap(), &client).unwrap_err();
+        let error =
+            test_release::execute(TestRelease::try_new(artifact).unwrap(), &client).unwrap_err();
 
         assert!(matches!(
             error,
@@ -233,7 +235,8 @@ mod tests {
         let client = TestVmClient::new(VmContainerState::Stopped)
             .with_release_test_result(GuestTestResult::new(0, String::new(), String::new()));
 
-        let error = execute(TestRelease::try_new(artifact).unwrap(), &client).unwrap_err();
+        let error =
+            test_release::execute(TestRelease::try_new(artifact).unwrap(), &client).unwrap_err();
 
         assert!(matches!(error, TestReleaseError::Timeout { .. }));
         assert_eq!(client.staged_artifact(), None);

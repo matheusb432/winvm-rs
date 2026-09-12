@@ -58,7 +58,7 @@ mod tests {
     use std::sync::{Mutex, MutexGuard};
 
     use super::*;
-    use crate::vm::{test_support::TestVmClient, vm_client::VmContainerState};
+    use crate::vm::{open_vm, test_support::TestVmClient, vm_client::VmContainerState};
 
     #[derive(Default)]
     struct RecordingViewer {
@@ -85,7 +85,7 @@ mod tests {
         let client = TestVmClient::new(VmContainerState::NotCreated);
         let viewer = RecordingViewer::default();
 
-        execute(OpenVm, &client, &viewer).unwrap();
+        open_vm::execute(OpenVm, &client, &viewer).unwrap();
 
         assert_eq!(client.container_state(), VmContainerState::Running);
         assert_eq!(*viewer.opened(), [ViewerUrl::localhost(8006)]);
@@ -96,7 +96,7 @@ mod tests {
         let client = TestVmClient::new(VmContainerState::Stopped);
         let viewer = RecordingViewer::default();
 
-        execute(OpenVm, &client, &viewer).unwrap();
+        open_vm::execute(OpenVm, &client, &viewer).unwrap();
 
         assert_eq!(client.container_state(), VmContainerState::Running);
         assert_eq!(*viewer.opened(), [ViewerUrl::localhost(8006)]);
@@ -107,7 +107,7 @@ mod tests {
         let client = TestVmClient::new(VmContainerState::Running).with_guest_ready();
         let viewer = RecordingViewer::default();
 
-        execute(OpenVm, &client, &viewer).unwrap();
+        open_vm::execute(OpenVm, &client, &viewer).unwrap();
 
         assert_eq!(client.container_state(), VmContainerState::Running);
         assert_eq!(*viewer.opened(), [ViewerUrl::localhost(8006)]);

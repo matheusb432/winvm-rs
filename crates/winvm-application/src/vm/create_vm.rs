@@ -33,13 +33,13 @@ pub fn execute(_: CreateVm, client: &impl VmClient) -> Result<(), CreateVmError>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vm::test_support::TestVmClient;
+    use crate::vm::{create_vm, test_support::TestVmClient};
 
     #[test]
     fn create_provisions_an_absent_vm() {
         let client = TestVmClient::new(VmContainerState::NotCreated);
 
-        execute(CreateVm, &client).unwrap();
+        create_vm::execute(CreateVm, &client).unwrap();
 
         assert_eq!(client.container_state(), VmContainerState::Running);
     }
@@ -48,7 +48,7 @@ mod tests {
     fn create_rejects_an_existing_vm_before_provisioning() {
         let client = TestVmClient::new(VmContainerState::Stopped);
 
-        let error = execute(CreateVm, &client).unwrap_err();
+        let error = create_vm::execute(CreateVm, &client).unwrap_err();
 
         assert!(matches!(error, CreateVmError::AlreadyExists));
         assert_eq!(client.container_state(), VmContainerState::Stopped);
@@ -60,7 +60,7 @@ mod tests {
         let client = TestVmClient::new(VmContainerState::NotCreated)
             .with_acceleration_unavailable(path.clone());
 
-        let error = execute(CreateVm, &client).unwrap_err();
+        let error = create_vm::execute(CreateVm, &client).unwrap_err();
 
         assert!(matches!(
             error,

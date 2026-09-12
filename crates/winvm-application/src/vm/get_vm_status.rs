@@ -20,7 +20,7 @@ pub fn execute(_: GetVmStatus, client: &impl VmClient) -> Result<VmStatus, VmCli
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vm::test_support::TestVmClient;
+    use crate::vm::{get_vm_status, test_support::TestVmClient};
 
     #[test]
     fn running_container_is_provisioning_until_the_guest_is_ready() {
@@ -28,10 +28,13 @@ mod tests {
         let ready = TestVmClient::new(VmContainerState::Running).with_guest_ready();
 
         assert_eq!(
-            execute(GetVmStatus, &provisioning).unwrap(),
+            get_vm_status::execute(GetVmStatus, &provisioning).unwrap(),
             VmStatus::Provisioning
         );
-        assert_eq!(execute(GetVmStatus, &ready).unwrap(), VmStatus::Running);
+        assert_eq!(
+            get_vm_status::execute(GetVmStatus, &ready).unwrap(),
+            VmStatus::Running
+        );
     }
 
     #[test]
@@ -42,7 +45,10 @@ mod tests {
             (VmContainerState::Unknown, VmStatus::Unknown),
         ] {
             let client = TestVmClient::new(container_state);
-            assert_eq!(execute(GetVmStatus, &client).unwrap(), expected_status);
+            assert_eq!(
+                get_vm_status::execute(GetVmStatus, &client).unwrap(),
+                expected_status
+            );
         }
     }
 }

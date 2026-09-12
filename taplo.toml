@@ -1,8 +1,24 @@
+# Repo-level TOML formatting for critical config manifests.
+# Preserve semantic ordering; do not alphabetize tables or keys.
 include = ["**/*.toml"]
+exclude = [".git/**", ".worktrees/**", "target/**", "**/target/**", ".artifacts/**", ".winvm-rs/**", "shared-vm/**"]
 
 [formatting]
 align_entries = false
-array_auto_expand = true
+align_comments = false
+array_auto_expand = false
+array_auto_collapse = false
+array_trailing_comma = true
+inline_table_expand = false
+column_width = 100
+compact_arrays = true
+compact_inline_tables = false
+indent_tables = false
+indent_entries = false
 indent_string = "  "
 reorder_keys = false
+reorder_arrays = false
+reorder_inline_tables = false
+allowed_blank_lines = 2
 trailing_newline = true
+crlf = false

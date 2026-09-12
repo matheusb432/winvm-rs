@@ -217,14 +217,8 @@ fn release_test_resets_storage_stages_the_artifact_and_observes_success() {
     let watcher = thread::spawn({
         let result_directory = result_directory.clone();
         move || {
-            for _ in 0..100 {
-                if result_directory.join("job.cmd").exists() {
-                    fs::write(result_directory.join("exit-code.txt"), "0").unwrap();
-                    return;
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-            panic!("job.cmd was not staged");
+            wait_for_staged_job(&result_directory);
+            fs::write(result_directory.join("exit-code.txt"), "0").unwrap();
         }
     });
     let vm = Dockur::with_runner(config.clone(), docker.clone());
@@ -262,16 +256,10 @@ fn release_test_preserves_guest_failure_output() {
     let watcher = thread::spawn({
         let result_directory = result_directory.clone();
         move || {
-            for _ in 0..100 {
-                if result_directory.join("job.cmd").exists() {
-                    fs::write(result_directory.join("stdout.txt"), "out").unwrap();
-                    fs::write(result_directory.join("stderr.txt"), "boom").unwrap();
-                    fs::write(result_directory.join("exit-code.txt"), "7").unwrap();
-                    return;
-                }
-                thread::sleep(Duration::from_millis(10));
-            }
-            panic!("job.cmd was not staged");
+            wait_for_staged_job(&result_directory);
+            fs::write(result_directory.join("stdout.txt"), "out").unwrap();
+            fs::write(result_directory.join("stderr.txt"), "boom").unwrap();
+            fs::write(result_directory.join("exit-code.txt"), "7").unwrap();
         }
     });
     let vm = Dockur::with_runner(config, docker);
@@ -282,4 +270,15 @@ fn release_test_preserves_guest_failure_output() {
     assert!(error.to_string().contains("exit 7"));
     assert!(error.to_string().contains("stdout:\nout"));
     assert!(error.to_string().contains("stderr:\nboom"));
+}
+
+fn wait_for_staged_job(directory: &Path) {
+    let started = std::time::Instant::now();
+    while !directory.join("job.cmd").exists() {
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "job.cmd was not staged"
+        );
+        thread::sleep(Duration::from_millis(10));
+    }
 }

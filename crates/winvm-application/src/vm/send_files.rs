@@ -438,7 +438,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::vm::{test_support::TestVmClient, vm_client::VmContainerState};
+    use crate::vm::{send_files, test_support::TestVmClient, vm_client::VmContainerState};
 
     #[test]
     fn default_source_directory_must_be_absolute() {
@@ -477,7 +477,7 @@ mod tests {
         )
         .unwrap();
 
-        execute(request, &client).unwrap();
+        send_files::execute(request, &client).unwrap();
 
         assert_eq!(
             fs::read_to_string(shared.join("hello.txt")).unwrap(),
@@ -500,7 +500,7 @@ mod tests {
             SendFiles::try_from_paths(vec![source], ExistingDestinationPolicy::RefreshFiles)
                 .unwrap();
 
-        let result = execute(request, &client).unwrap();
+        let result = send_files::execute(request, &client).unwrap();
 
         assert_eq!(fs::read_to_string(shared.join("app.exe")).unwrap(), "new");
         assert_eq!(result.entries()[0].name().to_string(), "app.exe");
@@ -518,7 +518,7 @@ mod tests {
         let client = TestVmClient::new(VmContainerState::NotCreated)
             .with_shared_directories(shared.clone(), None);
 
-        let error = execute(
+        let error = send_files::execute(
             SendFiles::try_from_paths(
                 vec![source.clone()],
                 ExistingDestinationPolicy::RefreshFiles,
@@ -529,7 +529,7 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, SendFilesError::DestinationExists { .. }));
 
-        execute(
+        send_files::execute(
             SendFiles::try_from_paths(vec![source], ExistingDestinationPolicy::Replace).unwrap(),
             &client,
         )

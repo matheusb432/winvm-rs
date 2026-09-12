@@ -1,30 +1,33 @@
 [workspace]
-members = [".", "crates/winvm-application", "crates/winvm-infra", "xtask"]
+members = ["crates/winvm-cli", "crates/winvm-application", "crates/winvm-infra", "xtask"]
 resolver = "3"
 
-[package]
-name = "winvm-rs"
+[workspace.package]
 version = "0.1.0"
 edition = "2024"
 publish = false
 
-[dependencies]
+[workspace.dependencies]
+winvm-application = { path = "crates/winvm-application" }
+winvm-infra = { path = "crates/winvm-infra" }
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 clap-cargo = "0.18.3"
-winvm-application = { path = "crates/winvm-application" }
-winvm-infra = { path = "crates/winvm-infra" }
-
-[dev-dependencies]
+cargo_metadata = "0.23.1"
+cqrsy = "0.10.2"
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+toml = "1.1.2"
 assert_cmd = "2"
 predicates = "3"
 tempfile = "3.27.0"
 
-[lints]
-workspace = true
-
 [profile.release]
 strip = true
+[profile.dev.package."*"]
+debug = false
+
 [workspace.lints.clippy]
 all = { level = "warn", priority = -2 }
 pedantic = { level = "warn", priority = -2 }
@@ -37,8 +40,6 @@ unimplemented = "warn"
 unreachable = "warn"
 dbg_macro = "warn"
 disallowed_methods = "deny"
-cognitive_complexity = "warn"
-branches_sharing_code = "warn"
 collection_is_never_read = "warn"
-must_use_candidate = "allow"
 missing_errors_doc = "allow"
+struct_field_names = "allow"

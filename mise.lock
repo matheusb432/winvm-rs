@@ -79,6 +79,10 @@ provenance = "github-attestations"
 version = "0.8.7"
 backend = "cargo:cargo-llvm-cov"
 
+[[tools."cargo:cargo-nextest"]]
+version = "0.9.143"
+backend = "cargo:cargo-nextest"
+
 [[tools.just]]
 version = "1.56.0"
 backend = "aqua:casey/just"
@@ -117,6 +121,22 @@ url_api = "https://api.github.com/repos/casey/just/releases/assets/472074650"
 checksum = "sha256:804f5b2fe94291d0df38fd8dfc5620afbf3496f8f11c1915b42a87323234f0ba"
 url = "https://github.com/casey/just/releases/download/1.56.0/just-1.56.0-x86_64-pc-windows-msvc.zip"
 url_api = "https://api.github.com/repos/casey/just/releases/assets/472075917"
+
+[[tools.rust]]
+version = "nightly-2026-06-23"
+backend = "core:rust"
+
+[tools.rust.options]
+components = "rustfmt"
+profile = "minimal"
+
+[[tools.rust]]
+version = "stable"
+backend = "core:rust"
+
+[tools.rust.options]
+components = "clippy,llvm-tools-preview,rustfmt"
+profile = "minimal"
 
 [[tools.taplo]]
 version = "0.10.0"

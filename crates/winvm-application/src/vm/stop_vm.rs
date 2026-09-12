@@ -26,13 +26,13 @@ pub fn execute(_: StopVm, client: &impl VmClient) -> Result<(), StopVmError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vm::test_support::TestVmClient;
+    use crate::vm::{stop_vm, test_support::TestVmClient};
 
     #[test]
     fn stop_transitions_a_running_vm_to_stopped() {
         let client = TestVmClient::new(VmContainerState::Running);
 
-        execute(StopVm, &client).unwrap();
+        stop_vm::execute(StopVm, &client).unwrap();
 
         assert_eq!(client.container_state(), VmContainerState::Stopped);
     }
@@ -42,7 +42,7 @@ mod tests {
         for container_state in [VmContainerState::Stopped, VmContainerState::Unknown] {
             let client = TestVmClient::new(container_state);
 
-            execute(StopVm, &client).unwrap();
+            stop_vm::execute(StopVm, &client).unwrap();
 
             assert_eq!(client.container_state(), container_state);
         }
