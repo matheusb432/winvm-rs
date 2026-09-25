@@ -10,7 +10,7 @@ RUSTFMT = { value = "{{ exec(command='rustup which rustfmt --toolchain nightly-2
 
 [tools]
 rust = [
-  { version = "stable", profile = "minimal", components = ["clippy", "rustfmt", "llvm-tools-preview"] },
+  { version = "stable", profile = "minimal", components = ["clippy", "rustfmt", "llvm-tools"] },
   { version = "nightly-2026-06-23", profile = "minimal", components = ["rustfmt"] },
 ]
 just = "1.56.0"
