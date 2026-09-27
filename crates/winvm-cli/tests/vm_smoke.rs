@@ -3,7 +3,7 @@ use std::{
     path::PathBuf,
     process::{Command, Output},
     thread,
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 
 use anyhow::{Context, Result, ensure};
@@ -82,8 +82,117 @@ fn windows_guest_toolbox() -> Result<()> {
     check_commands(&vm, &guest)?;
     check_transfers(&vm, &guest, files.path())?;
     check_authentication(&vm)?;
+    check_desktop_rejection(&vm)?;
     check_processes(&vm, &guest)?;
     check_desktop(&vm, &guest, files.path())?;
+    check_ui(&vm, &guest, files.path())?;
+    Ok(())
+}
+
+fn ui_output(vm: &Vm, arguments: &[&str]) -> Result<Value> {
+    let result = vm.success(arguments)?;
+    serde_json::from_str(
+        result["logs"]["stdout"]
+            .as_str()
+            .context("missing UI output")?,
+    )
+    .context("parse UI JSON")
+}
+
+fn check_ui(vm: &Vm, guest: &str, files: &std::path::Path) -> Result<()> {
+    let profile = vm.success(&["exec", "--", "cmd.exe", "/c", "echo", "%USERPROFILE%"])?;
+    let guest = guest.replace(
+        "%USERPROFILE%",
+        profile["logs"]["stdout"]
+            .as_str()
+            .context("missing profile")?
+            .trim(),
+    );
+    let filename = format!(
+        "winvm-ui-{}.txt",
+        files
+            .file_name()
+            .context("missing temporary name")?
+            .to_string_lossy()
+    );
+    let source = files.join(&filename);
+    fs::write(&source, b"")?;
+    let destination = format!("{guest}\\{filename}");
+    vm.success(&[
+        "send",
+        source.to_str().context("non-UTF-8 source")?,
+        &destination,
+    ])?;
+    let job = vm.success(&[
+        "launch",
+        "--timeout",
+        "120",
+        "--",
+        "notepad.exe",
+        &destination,
+    ])?;
+    let id = job["id"].as_str().context("missing Notepad job")?;
+    let result = (|| -> Result<()> {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        let title = loop {
+            let tree = ui_output(vm, &["ui", "tree"])?;
+            if let Some(title) = tree["elements"]
+                .as_array()
+                .context("missing windows")?
+                .iter()
+                .filter_map(|element| element["name"].as_str())
+                .find(|name| name.contains(filename.trim_end_matches(".txt")))
+            {
+                break title.to_owned();
+            }
+            ensure!(
+                Instant::now() < deadline,
+                "Notepad window did not appear: {tree}"
+            );
+            thread::sleep(Duration::from_millis(200));
+        };
+        let tree = ui_output(vm, &["ui", "tree", "--window", &title])?;
+        ensure!(tree["truncated"] == false, "Notepad tree was truncated");
+        let editor = tree["elements"]
+            .as_array()
+            .context("missing controls")?
+            .iter()
+            .find(|element| {
+                element["control_type"] == "ControlType.Edit"
+                    || element["control_type"] == "ControlType.Document"
+            })
+            .context("Notepad editor not found")?;
+        let bounds = &editor["bounds"];
+        let x = bounds["x"].as_f64().context("missing x")?
+            + bounds["width"].as_f64().context("missing width")? / 2.0;
+        let y = bounds["y"].as_f64().context("missing y")?
+            + bounds["height"].as_f64().context("missing height")? / 2.0;
+        vm.success(&["click", &format!("{x:.0}"), &format!("{y:.0}")])?;
+        let text = "winvm UI 日本語 😀\nsecond line";
+        vm.success(&["type", text])?;
+        vm.success(&["key", "Ctrl+S"])?;
+        let action = ui_output(vm, &["ui", "invoke", "--window", &title, "--name", "Help"])?;
+        ensure!(
+            action["action"] == "invoke" || action["action"] == "expand",
+            "Help menu was not invoked: {action}"
+        );
+        vm.success(&["key", "Escape"])?;
+        let returned = files.join("notepad-saved.txt");
+        vm.success(&[
+            "get",
+            &destination,
+            returned.to_str().context("non-UTF-8 destination")?,
+        ])?;
+        let saved = fs::read_to_string(returned)?;
+        ensure!(
+            saved.trim_start_matches('\u{feff}').replace("\r\n", "\n") == text,
+            "Notepad did not save the typed Unicode text: {saved:?}"
+        );
+        Ok(())
+    })();
+    let cleanup = vm.success(&["jobs", "cancel", id]);
+    result?;
+    cleanup?;
     Ok(())
 }
 
@@ -297,6 +406,54 @@ fn hex(bytes: &[u8]) -> String {
         let _ = write!(output, "{byte:02x}");
         output
     })
+}
+
+fn check_desktop_rejection(vm: &Vm) -> Result<()> {
+    let selected = fs::read_to_string(vm.home.join("selected"))?;
+    let state = vm.home.join("states").join(selected.trim());
+    let control = state.join("shared/.winvm");
+    let key = fs::read(state.join("key"))?;
+    for operation in ["ui_tree", "ui_invoke", "click", "type", "key", "screenshot"] {
+        let heartbeat: Value =
+            serde_json::from_slice(&fs::read(control.join("heartbeat-admin.json"))?)?;
+        let id = format!(
+            "{:032x}",
+            SystemTime::now()
+                .duration_since(SystemTime::UNIX_EPOCH)?
+                .as_nanos()
+        );
+        let request = json!({
+            "id":id, "operation":operation, "elevated":true, "timeout":30,
+            "session":fs::read_to_string(control.join("session"))?, "agent_instance":heartbeat["instance"],
+            "deadline_uptime_ms":heartbeat["uptime_ms"].as_u64().context("missing uptime")? + 30000
+        });
+        let bytes = serde_json::to_vec(&request)?;
+        let mut mac = Hmac::<Sha256>::new_from_slice(&key)?;
+        mac.update(&bytes);
+        let directory = control.join("jobs").join(&id);
+        fs::create_dir(&directory)?;
+        fs::write(directory.join("request.json"), bytes)?;
+        fs::write(
+            directory.join("request.mac"),
+            hex(&mac.finalize().into_bytes()),
+        )?;
+        fs::write(directory.join("ready"), b"")?;
+        let output = vm.call(&["jobs", "wait", &id, "--timeout", "15"])?;
+        ensure!(
+            output.status.code() == Some(1),
+            "SYSTEM accepted {operation}"
+        );
+        let result: Value = serde_json::from_slice(&output.stdout)?;
+        ensure!(
+            result["job"]["phase"] == "failed"
+                && result["job"]["error"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .contains("signed-in standard user"),
+            "SYSTEM did not reject {operation} at the desktop boundary: {result}"
+        );
+    }
+    Ok(())
 }
 
 fn check_processes(vm: &Vm, guest: &str) -> Result<()> {

@@ -9,12 +9,13 @@ use std::{
 
 use anyhow::{Context, Result};
 use clap::Parser;
-use cli::{Cli, Command, Execute, JobOptions, JobsCommand, StateCommand};
+use cli::{Cli, Command, Execute, JobOptions, JobsCommand, StateCommand, UiCommand};
 use serde_json::json;
 use winvm_application::vm::{
     Exec, GuestAction, GuestRequest, JobInfo, VmClient,
     manage_states::{self, ChangeState, StateSource},
     run_guest,
+    ui::UiAction,
 };
 use winvm_infra::dockur::{Dockur, DockurConfig};
 
@@ -58,22 +59,7 @@ fn run(cli: Cli) -> Result<bool> {
             output::status(&vm.status()?, structured)?;
         }
         Command::Status => output::status(&vm.status()?, structured)?,
-        Command::Open => {
-            vm.start()?;
-            let url = vm.viewer();
-            process::Command::new("xdg-open")
-                .arg(&url)
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .context("open desktop viewer with xdg-open")?;
-            if structured {
-                output::json(&json!({"viewer": url}))?;
-            } else {
-                writeln!(io::stdout(), "{url}")?;
-            }
-        }
+        Command::Open => open(&vm, structured)?,
         Command::State { command } => change_state(command, &vm, structured)?,
         Command::Exec(exec) => return execute_command(exec, false, &vm, structured),
         Command::Launch(exec) => return execute_command(exec, true, &vm, structured),
@@ -127,21 +113,59 @@ fn run(cli: Cli) -> Result<bool> {
             );
         }
         Command::Screenshot { destination } => {
-            return guest(
-                GuestAction::Screenshot { destination },
-                JobOptions {
-                    elevated: false,
-                    timeout: std::num::NonZeroU64::MIN.saturating_add(29),
-                },
-                false,
-                &vm,
-                structured,
-            );
+            return desktop(GuestAction::Screenshot { destination }, &vm, structured);
         }
         Command::Jobs { command } => return jobs(command, &vm, structured),
+        Command::Ui { command } => {
+            let action = match command {
+                UiCommand::Tree { window } => UiAction::Tree { window },
+                UiCommand::Invoke { window, name } => UiAction::Invoke { window, name },
+            };
+            return desktop(GuestAction::Ui(action), &vm, structured);
+        }
+        Command::Click { x, y } => {
+            return desktop(GuestAction::Ui(UiAction::Click { x, y }), &vm, structured);
+        }
+        Command::Type { text } => {
+            return desktop(GuestAction::Ui(UiAction::Type(text)), &vm, structured);
+        }
+        Command::Key { combo } => {
+            return desktop(GuestAction::Ui(UiAction::Key(combo)), &vm, structured);
+        }
         Command::GuestSetup => guest_setup(&vm, structured)?,
     }
     Ok(true)
+}
+
+fn open(vm: &Dockur, structured: bool) -> Result<()> {
+    vm.start()?;
+    let url = vm.viewer();
+    process::Command::new("xdg-open")
+        .arg(&url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .context("open desktop viewer with xdg-open")?;
+    if structured {
+        output::json(&json!({"viewer": url}))?;
+    } else {
+        writeln!(io::stdout(), "{url}")?;
+    }
+    Ok(())
+}
+
+fn desktop(action: GuestAction, vm: &Dockur, structured: bool) -> Result<bool> {
+    guest(
+        action,
+        JobOptions {
+            elevated: false,
+            timeout: std::num::NonZeroU64::MIN.saturating_add(29),
+        },
+        false,
+        vm,
+        structured,
+    )
 }
 
 fn guest_setup(vm: &Dockur, structured: bool) -> Result<()> {

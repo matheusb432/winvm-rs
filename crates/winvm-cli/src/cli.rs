@@ -1,7 +1,10 @@
 use std::{num::NonZeroU64, path::PathBuf};
 
 use clap::{Args, Parser, Subcommand};
-use winvm_application::vm::{JobId, StateName};
+use winvm_application::vm::{
+    JobId, StateName,
+    ui::{InputText, KeyCombo, UiName},
+};
 
 #[derive(Parser)]
 #[command(name = "winvm-rs", version, about = "A persistent Windows VM toolbox for local Linux hosts", arg_required_else_help = true, styles = clap_cargo::style::CLAP_STYLING)]
@@ -63,6 +66,22 @@ pub(super) enum Command {
     },
     /// Save the visible Windows desktop as a PNG file.
     Screenshot { destination: PathBuf },
+    /// Inspect or act on the signed-in user's UI Automation elements.
+    Ui {
+        #[command(subcommand)]
+        command: UiCommand,
+    },
+    /// Left-click a physical pixel in the virtual desktop (negative coordinates allowed).
+    Click {
+        #[arg(allow_negative_numbers = true)]
+        x: i32,
+        #[arg(allow_negative_numbers = true)]
+        y: i32,
+    },
+    /// Type literal Unicode text into the foreground app (maximum 16384 UTF-8 bytes).
+    Type { text: InputText },
+    /// Press a key with optional Ctrl/Alt/Shift/Win modifiers, e.g. Ctrl+S or Enter.
+    Key { combo: KeyCombo },
     /// Inspect, wait for, or cancel commands in the selected state.
     Jobs {
         #[command(subcommand)]
@@ -70,6 +89,23 @@ pub(super) enum Command {
     },
     /// Stage guest control setup for an imported VM; print the installer path.
     GuestSetup,
+}
+
+#[derive(Subcommand)]
+pub(super) enum UiCommand {
+    /// Print JSON elements; without --window, list top-level desktop windows.
+    Tree {
+        /// Exact, case-sensitive window title; inspect its control tree.
+        #[arg(long)]
+        window: Option<UiName>,
+    },
+    /// Invoke, toggle, select, expand, or click one visible, enabled named element.
+    Invoke {
+        #[arg(long)]
+        window: UiName,
+        #[arg(long)]
+        name: UiName,
+    },
 }
 
 #[derive(Args, Clone, Copy)]

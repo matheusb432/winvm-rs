@@ -15,6 +15,8 @@ Keep application-specific release workflows as composable guest commands or scri
   Do not use PowerShell, hardcoded Windows host paths, or host `.exe` assumptions.
   Resolve guest Windows paths from guest environment variables.
 - Resolve the runtime home through `--home`/`WINVM_RS_HOME`; never embed the checkout path in an installed binary.
+- Keep desktop inspection and input in the signed-in standard-user session.
+  Read the [guest UI contract](docs/agents/vm.md#desktop-inspection-and-input) before changing UI Automation, input, or installer verification.
 - Use `just --list` to discover development commands.
   Run `just check` and `just test` before committing; `just test` uses Nextest.
   Never run `cargo test`.
@@ -32,5 +34,5 @@ Read the matching guide before changing that area.
 | Work | Read when relevant |
 | -- | -- |
 | Architecture, ownership, CLI boundaries, or dependency direction | [Architecture](docs/agents/architecture.md) |
-| VM lifecycle, disk states, or guest command behavior | [VM state and guest control](docs/agents/vm.md) |
+| VM lifecycle, disk states, guest commands, or desktop automation | [VM state and guest control](docs/agents/vm.md) |
 | Developer tooling, verification, or repository skills | [Development](docs/agents/development.md) |

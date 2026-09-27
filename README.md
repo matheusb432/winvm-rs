@@ -84,7 +84,31 @@ winvm-rs open
 
 Transfer destinations are exact paths. Files and directories require `--force` when the destination exists; screenshots require a new output path. Transfer sources reject symlinks and Windows reparse points. Uploads support up to 10,000 entries and 32 directory levels; scripts and request metadata must fit within 1 MiB. Build on the guest's local disk after copying sources; use the share for transport.
 
-`launch` returns a job ID and starts the application in the visible Windows desktop. `launch --elevated` uses SYSTEM in that same desktop session. Application log files can be retrieved with `get`. Screenshots capture the signed-in user's desktop; keep that desktop unlocked. Humans or external UI automation can drive the app.
+`launch` returns a job ID and starts the application in the visible Windows desktop. `launch --elevated` uses SYSTEM in that same desktop session. Application log files can be retrieved with `get`. Screenshots capture the signed-in user's desktop; keep that desktop unlocked.
+
+### Desktop input and UI Automation
+
+```bash
+winvm-rs launch -- notepad.exe
+winvm-rs ui tree
+winvm-rs ui tree --window 'Untitled - Notepad'
+winvm-rs click 250 200
+winvm-rs type 'Hello from winvm-rs — 日本語'
+winvm-rs key Ctrl+S
+winvm-rs ui invoke --window 'Save As' --name Cancel
+```
+
+Use the exact window titles and accessible names returned by `ui tree`; they depend on the application's language and version. Without `--window`, the tree lists desktop windows. With it, the tree includes that window's control-view descendants. JSON output contains `elements` and `truncated`; each element has `name`, `control_type`, `automation_id`, `bounds`, `depth`, `enabled`, and `offscreen`. Bounds are physical virtual-desktop pixels or `null`. Traversal stops at 2048 elements or 32 descendant levels and reports truncation.
+
+`ui invoke` requires one visible, enabled element with the exact name. It invokes, toggles, selects, or expands the control through UI Automation, then falls back to a center click only when no supported pattern exists. Duplicate matches fail. A click fallback first brings the window forward and checks that the element's center is not covered.
+
+`click X Y` sends a left click, accepting negative coordinates for secondary monitors. `type TEXT` sends up to 16384 UTF-8 bytes as literal Unicode, with newlines and tabs sent as Enter and Tab. `key COMBO` accepts case-insensitive Ctrl/Alt/Shift/Win modifiers followed by a letter, digit, F1–F24, Enter, Tab, Escape/Esc, Space, Backspace, Delete, Insert, Home, End, PageUp, PageDown, Left, Right, Up, or Down. For example: `key Ctrl+Shift+S`, `key Alt+F4`, or `key Enter`. Raw input targets the foreground app; keep other desktop interactions out of the same session while a sequence runs.
+
+These commands run only as the signed-in standard user and have a 30-second deadline. They cannot operate on elevated apps, UAC's secure desktop, Windows setup, or an unavailable agent. UI jobs are serialized, and a stuck UI Automation provider is terminated with its worker process. Successful input submission does not prove the application processed it; inspect the next tree, screenshot, or application result.
+
+When testing an installer's Finish-page launch checkbox, open setup through the existing Explorer shell. A toolbox `launch` job terminates its descendants when setup exits, which can also terminate the newly launched app. Shell-launched apps need explicit cleanup after verification.
+
+The commands extend guest protocol 3. If an older helper reports `unknown operation`, run `guest-setup` and its printed installer to refresh the selected state; setup restarts Windows. Plain `ui tree` writes JSON directly to stdout. With global `--json`, the usual job result wraps that JSON string in `logs.stdout`. Action commands use the same output convention and report the action taken.
 
 The browser viewer is useful for setup and observation. Dockur recommends RDP for regular desktop work. Connect to the configured RDP port and sign in as `winvm`; its generated password is available inside the guest's Winlogon configuration. The account is intentionally standard, so additional Windows policy may be needed to allow RDP sign-in. See [Dockur's desktop guidance](https://github.com/dockur/windows#how-do-i-connect-using-rdp).
 
@@ -162,7 +186,7 @@ just coverage -p xtask
 WINVM_RS_LIVE_HOME=/absolute/disposable/home just test-vm
 ```
 
-The opt-in live test requires a prepared selected state and leaves it running. It installs a small test executable into a unique user directory and checks real Windows arguments, identity, transfers, UTF-8 scripts, rejected request signatures, altered uploads, process cleanup, GUI launches, and screenshots. Set `WINVM_RS_LIVE_ARTIFACTS` to retain its screenshots. It never resets disks. Default `just test` runs without Docker or a VM.
+The opt-in live test requires a prepared selected state with the current helper and leaves it running. It installs a small test executable into a unique user directory and checks real Windows arguments, identity, transfers, UTF-8 scripts, rejected request signatures, altered uploads, process cleanup, GUI launches, and screenshots. It also opens Notepad, clicks its editor, types and saves Unicode text, and invokes a menu by name. Set `WINVM_RS_LIVE_ARTIFACTS` to retain its screenshots. It never resets disks. Default `just test` runs without Docker or a VM.
 
 Developer tooling supports Linux and Windows through Git Bash/MSYS2. VM management runs on local Linux. `just update` refreshes the Cargo-managed installation; `just uninstall` removes it. The retired `just winvm ...`, `just setup-all`, and `just test coverage` spellings are replaced by root recipes, `just bootstrap`, and `just coverage`.
 

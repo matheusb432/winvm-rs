@@ -16,6 +16,15 @@ fn usage_errors_do_not_resolve_configuration() {
         vec!["exec", "--timeout", "0", "--", "whoami"],
         vec!["exec", "--timeout", "18446744073709551615", "--", "whoami"],
         vec!["jobs", "show", "../escape"],
+        vec!["ui"],
+        vec!["ui", "invoke", "--window", "Notepad"],
+        vec!["ui", "tree", "--window", ""],
+        vec!["ui", "tree", "--elevated"],
+        vec!["click", "1"],
+        vec!["click", "2147483648", "0"],
+        vec!["type", "--elevated", "text"],
+        vec!["key", "Ctrl+Ctrl+A"],
+        vec!["key", "Ctrl+Unsupported"],
     ] {
         winvm()
             .args(arguments)
@@ -35,6 +44,16 @@ fn help_describes_toolbox_commands() {
         .stdout(contains("exec"))
         .stdout(contains("jobs"))
         .stdout(contains("screenshot"));
+    winvm()
+        .args(["ui", "tree", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("--window"));
+    winvm()
+        .args(["ui", "invoke", "--help"])
+        .assert()
+        .success()
+        .stdout(contains("--name"));
     winvm().arg("--version").assert().success();
 }
 
@@ -84,11 +103,16 @@ mod linux {
         }
 
         fn command(&self) -> Command {
+            let mut command = self.command_plain();
+            command.arg("--json");
+            command
+        }
+
+        fn command_plain(&self) -> Command {
             let mut command = winvm();
             command
                 .arg("--home")
                 .arg(self.root.path())
-                .arg("--json")
                 .env("WINVM_TEST_HOME", self.root.path())
                 .env("DOCKER_HOST", "unix:///test")
                 .env_remove("DOCKER_CONTEXT")
@@ -116,6 +140,73 @@ mod linux {
                 "Config": {"Labels": {"io.winvm-rs.home": owner}},
                 "Mounts": [{"Source": self.state(name).join("storage"), "Destination": "/storage"}]
             }]).to_string())
+        }
+    }
+
+    #[test]
+    fn ui_commands_use_protocol_three_and_preserve_json_stdout() {
+        let cases = [
+            (
+                vec!["ui", "tree"],
+                json!({"operation":"ui_tree", "window":null}),
+            ),
+            (
+                vec!["ui", "tree", "--window", "日本語"],
+                json!({"operation":"ui_tree", "window":"日本語"}),
+            ),
+            (
+                vec!["ui", "invoke", "--window", "Notepad", "--name", "File"],
+                json!({"operation":"ui_invoke", "window":"Notepad", "name":"File"}),
+            ),
+            (
+                vec!["click", "-10", "200"],
+                json!({"operation":"click", "x":-10, "y":200}),
+            ),
+            (
+                vec!["type", "日本語 %PATH%\n"],
+                json!({"operation":"type", "text":"日本語 %PATH%\n"}),
+            ),
+            (
+                vec!["key", "Ctrl+Shift+S"],
+                json!({"operation":"key", "keys":[17,16,83]}),
+            ),
+        ];
+        for (arguments, expected) in cases {
+            let home = Home::new().unwrap();
+            home.create("base");
+            home.running("base", home.root.path()).unwrap();
+            let control = home.state("base").join("shared/.winvm");
+            fs::create_dir_all(control.join("jobs")).unwrap();
+            fs::write(control.join("session"), "boot-one").unwrap();
+            fs::write(control.join("heartbeat-user.json"), json!({"session":"boot-one", "instance":"agent-one", "protocol":3,"elevated":false}).to_string()).unwrap();
+            let worker = thread::spawn(move || {
+                let path = pending_job(&control).unwrap();
+                let request: Value =
+                    serde_json::from_slice(&fs::read(path.join("request.json")).unwrap()).unwrap();
+                assert!(
+                    expected
+                        .as_object()
+                        .unwrap()
+                        .iter()
+                        .all(|(key, value)| &request[key] == value),
+                    "unexpected request: {request}, expected fields: {expected}"
+                );
+                assert_eq!(request["elevated"], false);
+                assert_eq!(request["timeout"], 30);
+                fs::write(
+                    path.join("stdout"),
+                    "{\"elements\":[],\"truncated\":false}\n",
+                )
+                .unwrap();
+                fs::write(path.join("result.json"), json!({"id":request["id"],"phase":"exited","exit_code":0,"pid":42,"user":"TEST\\winvm","elevated":false,"error":null}).to_string()).unwrap();
+            });
+            home.command_plain()
+                .args(arguments)
+                .assert()
+                .success()
+                .stdout("{\"elements\":[],\"truncated\":false}\n")
+                .stderr(contains("job "));
+            worker.join().unwrap();
         }
     }
 

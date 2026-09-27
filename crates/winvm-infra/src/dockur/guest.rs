@@ -10,7 +10,9 @@ use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use winvm_application::vm::{GuestAction, GuestRequest, JobId, JobInfo, JobLogs, JobPhase};
+use winvm_application::vm::{
+    GuestAction, GuestRequest, JobId, JobInfo, JobLogs, JobPhase, ui::UiAction,
+};
 
 use super::{
     Dockur,
@@ -190,6 +192,15 @@ printf ready
 
     fn payload(&self, directory: &Path, request: &GuestRequest) -> Result<Value> {
         Ok(match &request.action {
+            GuestAction::Ui(action) => match action {
+                UiAction::Tree { window } => json!({"operation": "ui_tree", "window": window}),
+                UiAction::Invoke { window, name } => {
+                    json!({"operation": "ui_invoke", "window": window, "name": name})
+                }
+                UiAction::Click { x, y } => json!({"operation": "click", "x": x, "y": y}),
+                UiAction::Type(text) => json!({"operation": "type", "text": text}),
+                UiAction::Key(combo) => json!({"operation": "key", "keys": combo}),
+            },
             GuestAction::Exec(exec) => {
                 json!({"operation": "exec", "program": exec.program, "arguments": exec.arguments,
                 "cwd": exec.cwd, "environment": exec.environment, "desktop": exec.desktop})

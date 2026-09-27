@@ -6,6 +6,7 @@ use thiserror::Error;
 
 pub mod manage_states;
 pub mod run_guest;
+pub mod ui;
 
 #[nutype(
     validate(predicate = |s| !s.is_empty() && s.len() <= 64 && s.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-' || c == b'_')),
@@ -70,6 +71,7 @@ pub struct Exec {
 
 #[derive(Debug, Clone)]
 pub enum GuestAction {
+    Ui(ui::UiAction),
     Exec(Exec),
     Script {
         path: PathBuf,
@@ -105,6 +107,13 @@ impl GuestRequest {
             ));
         }
         match &self.action {
+            GuestAction::Ui(_) => {
+                if self.elevated {
+                    return Err(Error::InvalidRequest(
+                        "UI operations require the signed-in standard user".into(),
+                    ));
+                }
+            }
             GuestAction::Exec(exec) => {
                 if exec.program.is_empty()
                     || exec.program.contains('\0')

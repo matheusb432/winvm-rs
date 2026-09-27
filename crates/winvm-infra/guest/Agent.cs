@@ -13,6 +13,7 @@ using System.Text;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
+using System.Windows.Automation;
 using Microsoft.Win32;
 using Microsoft.Win32.SafeHandles;
 
@@ -22,12 +23,22 @@ internal static class Agent
     private const string Control = @"\\host.lan\Data\.winvm";
     private static readonly string Home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "winvm-rs");
     private static readonly object SpawnLock = new object();
+    private static readonly object UiLock = new object();
     private static int active;
 
     private static int Main(string[] args)
     {
         try
         {
+            if (args.Length == 2 && args[0] == "ui-worker")
+            {
+                var request = ParseJson(ReadProtocol(Path.Combine(args[1], "request.json")));
+                RequireInteractiveUser(request);
+                Native.SetProcessDPIAware();
+                using (var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)))
+                    output.WriteLine(Json().Serialize(DesktopUi.Execute(request)));
+                return 0;
+            }
             if (args.Length == 2 && args[0] == "install") { Install(args[1]); return 0; }
             if (args.Length == 3 && args[0] == "run-job")
             {
@@ -182,6 +193,27 @@ internal static class Agent
         if (Cancelled(directory, request, key)) { Result(directory, request, "cancelled", null, null, null); return; }
         if (RemainingSeconds(request) <= 0) { Result(directory, request, "timed_out", null, null, "request expired before execution"); return; }
         string operation = Text(request, "operation");
+        if (operation == "ui_tree" || operation == "ui_invoke" || operation == "click" || operation == "type" || operation == "key")
+        {
+            RequireInteractiveUser(request);
+            while (!Monitor.TryEnter(UiLock, 100))
+            {
+                if (Cancelled(directory, request, key)) throw new OperationCanceledException("UI operation cancelled");
+                if (RemainingSeconds(request) <= 0) throw new TimeoutException("UI operation timed out waiting for another UI job");
+            }
+            try
+            {
+                if (Cancelled(directory, request, key)) throw new OperationCanceledException("UI operation cancelled");
+                if (RemainingSeconds(request) <= 0) throw new TimeoutException("UI operation expired before execution");
+                var worker = new Dictionary<string, object>(request);
+                worker["program"] = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                worker["arguments"] = new ArrayList { "ui-worker", directory };
+                worker["desktop"] = false;
+                RunProcess(directory, worker, key);
+            }
+            finally { Monitor.Exit(UiLock); }
+            return;
+        }
         if (operation == "exec") { RunProcess(directory, request, key); return; }
         if (operation == "script")
         {
@@ -220,6 +252,8 @@ internal static class Agent
         else if (operation == "get") Copy(Expand(Text(request, "source")), Path.Combine(directory, "payload"), false, checkpoint);
         else if (operation == "screenshot")
         {
+            RequireInteractiveUser(request);
+            Native.SetProcessDPIAware();
             Rectangle bounds = SystemInformation.VirtualScreen;
             using (var bitmap = new Bitmap(bounds.Width, bounds.Height))
             {
@@ -229,6 +263,13 @@ internal static class Agent
         }
         else throw new ArgumentException("unknown operation: " + operation);
         Result(directory, request, "exited", 0, null, null);
+    }
+
+    private static void RequireInteractiveUser(Dictionary<string, object> request)
+    {
+        if (Flag(request, "elevated") || Process.GetCurrentProcess().SessionId == 0 ||
+            new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+            throw new InvalidOperationException("desktop operations require the signed-in standard user");
     }
 
     // Elevated jobs stage authenticated content under the administrator-owned directory.
@@ -559,8 +600,219 @@ internal static class Agent
     }
 }
 
+internal static class DesktopUi
+{
+    private const int ElementLimit = 2048;
+    private const int DepthLimit = 32;
+
+    internal static object Execute(Dictionary<string, object> request)
+    {
+        string operation = Convert.ToString(request["operation"]);
+        if (operation == "click")
+        {
+            Click(Convert.ToInt32(request["x"]), Convert.ToInt32(request["y"]));
+            return new { action = "click" };
+        }
+        if (operation == "type")
+        {
+            string text = Convert.ToString(request["text"]);
+            if (Encoding.UTF8.GetByteCount(text) > 16384 || text.IndexOf('\0') >= 0) throw new ArgumentException("invalid input text");
+            text = text.Replace("\r\n", "\n").Replace('\r', '\n');
+            for (int offset = 0; offset < text.Length; offset += 128)
+            {
+                var inputs = new List<Native.Input>();
+                for (int i = offset; i < Math.Min(offset + 128, text.Length); i++)
+                {
+                    char character = text[i];
+                    ushort key = character == '\n' ? (ushort)0x0d : character == '\t' ? (ushort)0x09 : (ushort)0;
+                    inputs.Add(Keyboard(key, key == 0 ? character : (ushort)0, key == 0 ? 4u : 0u));
+                    inputs.Add(Keyboard(key, key == 0 ? character : (ushort)0, key == 0 ? 6u : 2u));
+                }
+                Send(inputs.ToArray());
+            }
+            return new { action = "type" };
+        }
+        if (operation == "key")
+        {
+            var values = (ArrayList)request["keys"];
+            if (values.Count < 1 || values.Count > 5) throw new ArgumentException("invalid key combination");
+            var keys = new List<ushort>();
+            for (int i = 0; i < values.Count; i++)
+            {
+                ushort key = Convert.ToUInt16(values[i]);
+                bool modifier = key == 0x10 || key == 0x11 || key == 0x12 || key == 0x5b;
+                bool main = key == 8 || key == 9 || key == 13 || key == 27 || (key >= 0x20 && key <= 0x28) || key == 0x2d || key == 0x2e ||
+                    (key >= 0x30 && key <= 0x39) || (key >= 0x41 && key <= 0x5a) || (key >= 0x70 && key <= 0x87);
+                if ((i == values.Count - 1 ? !main : !modifier) || keys.Contains(key)) throw new ArgumentException("invalid key combination");
+                keys.Add(key);
+            }
+            var inputs = new List<Native.Input>();
+            foreach (ushort key in keys) inputs.Add(Keyboard(key, 0, Extended(key)));
+            keys.Reverse();
+            foreach (ushort key in keys) inputs.Add(Keyboard(key, 0, Extended(key) | 2));
+            Send(inputs.ToArray());
+            return new { action = "key" };
+        }
+        object windowValue;
+        string title = request.TryGetValue("window", out windowValue) ? Convert.ToString(windowValue) : "";
+        if (operation == "ui_tree" && String.IsNullOrEmpty(title))
+        {
+            bool truncated = false;
+            var elements = new List<object>();
+            var walker = TreeWalker.ControlViewWalker;
+            for (var element = walker.GetFirstChild(AutomationElement.RootElement); element != null; element = walker.GetNextSibling(element))
+            {
+                if (elements.Count == ElementLimit) { truncated = true; break; }
+                elements.Add(Describe(element, 0));
+            }
+            return new { elements = elements, truncated = truncated };
+        }
+        if (String.IsNullOrEmpty(title) || title.Length > 4096) throw new ArgumentException("window title is required");
+        AutomationElement window = FindWindow(title);
+        if (operation == "ui_tree")
+        {
+            var elements = new List<object>();
+            bool complete = Walk(window, delegate(AutomationElement element, int depth) { elements.Add(Describe(element, depth)); });
+            return new { elements = elements, truncated = !complete };
+        }
+        if (operation != "ui_invoke") throw new ArgumentException("unknown UI operation: " + operation);
+        string name = Convert.ToString(request["name"]);
+        if (String.IsNullOrEmpty(name) || name.Length > 4096) throw new ArgumentException("element name is required");
+        AutomationElement target = null;
+        bool foundAll = Walk(window, delegate(AutomationElement element, int depth)
+        {
+            var current = element.Current;
+            if (current.Name != name || !current.IsEnabled || current.IsOffscreen) return;
+            if (target != null) throw new InvalidOperationException("multiple visible enabled elements have the name: " + name);
+            target = element;
+        });
+        if (!foundAll) throw new InvalidOperationException("window tree exceeds search limits; cannot establish a unique element");
+        if (target == null) throw new InvalidOperationException("visible enabled element not found: " + name);
+        object pattern;
+        string action;
+        if (target.TryGetCurrentPattern(InvokePattern.Pattern, out pattern)) { ((InvokePattern)pattern).Invoke(); action = "invoke"; }
+        else if (target.TryGetCurrentPattern(TogglePattern.Pattern, out pattern)) { ((TogglePattern)pattern).Toggle(); action = "toggle"; }
+        else if (target.TryGetCurrentPattern(SelectionItemPattern.Pattern, out pattern)) { ((SelectionItemPattern)pattern).Select(); action = "select"; }
+        else if (target.TryGetCurrentPattern(ExpandCollapsePattern.Pattern, out pattern)) { ((ExpandCollapsePattern)pattern).Expand(); action = "expand"; }
+        else
+        {
+            IntPtr handle = new IntPtr(window.Current.NativeWindowHandle);
+            if (Native.GetForegroundWindow() != handle && !Native.SetForegroundWindow(handle)) throw new InvalidOperationException("cannot bring target window to the foreground");
+            var bounds = target.Current.BoundingRectangle;
+            if (bounds.IsEmpty || bounds.Width <= 0 || bounds.Height <= 0) throw new InvalidOperationException("element has no clickable bounds");
+            int x = checked((int)(bounds.Left + bounds.Width / 2));
+            int y = checked((int)(bounds.Top + bounds.Height / 2));
+            var hit = AutomationElement.FromPoint(new System.Windows.Point(x, y));
+            var walker = TreeWalker.ControlViewWalker;
+            int ancestors = 0;
+            while (hit != null && !Automation.Compare(hit, target) && ancestors++ < DepthLimit) hit = walker.GetParent(hit);
+            if (hit == null || !Automation.Compare(hit, target)) throw new InvalidOperationException("element center is covered by another element");
+            Click(x, y);
+            action = "click";
+        }
+        return new { action = action, window = title, name = name };
+    }
+
+    private static AutomationElement FindWindow(string title)
+    {
+        AutomationElement found = null;
+        var walker = TreeWalker.ControlViewWalker;
+        int count = 0;
+        for (var element = walker.GetFirstChild(AutomationElement.RootElement); element != null; element = walker.GetNextSibling(element))
+        {
+            if (++count > ElementLimit) throw new InvalidOperationException("too many desktop windows");
+            if (element.Current.Name != title) continue;
+            if (found != null) throw new InvalidOperationException("multiple windows have the title: " + title);
+            found = element;
+        }
+        if (found == null) throw new InvalidOperationException("window not found: " + title);
+        return found;
+    }
+
+    private static bool Walk(AutomationElement root, Action<AutomationElement, int> visit)
+    {
+        var pending = new Stack<Tuple<AutomationElement, int>>();
+        pending.Push(Tuple.Create(root, 0));
+        var walker = TreeWalker.ControlViewWalker;
+        int count = 0;
+        bool complete = true;
+        while (pending.Count > 0)
+        {
+            var entry = pending.Pop();
+            if (++count > ElementLimit) return false;
+            visit(entry.Item1, entry.Item2);
+            if (entry.Item2 > 0)
+            {
+                var sibling = walker.GetNextSibling(entry.Item1);
+                if (sibling != null) pending.Push(Tuple.Create(sibling, entry.Item2));
+            }
+            var child = walker.GetFirstChild(entry.Item1);
+            if (child == null) continue;
+            if (entry.Item2 == DepthLimit) complete = false;
+            else pending.Push(Tuple.Create(child, entry.Item2 + 1));
+        }
+        return complete;
+    }
+
+    private static object Describe(AutomationElement element, int depth)
+    {
+        var current = element.Current;
+        var bounds = current.BoundingRectangle;
+        object rectangle = bounds.IsEmpty ? null : (object)new { x = bounds.X, y = bounds.Y, width = bounds.Width, height = bounds.Height };
+        return new { name = current.Name, control_type = current.ControlType.ProgrammaticName, automation_id = current.AutomationId,
+            bounds = rectangle, depth = depth, enabled = current.IsEnabled, offscreen = current.IsOffscreen };
+    }
+
+    private static uint Extended(ushort key) { return (key >= 0x21 && key <= 0x28) || key == 0x2d || key == 0x2e || key == 0x5b ? 1u : 0u; }
+
+    private static Native.Input Keyboard(ushort key, ushort scan, uint flags)
+    {
+        return new Native.Input { Type = 1, Data = new Native.InputData { Keyboard = new Native.KeyboardInput { Key = key, Scan = scan, Flags = flags } } };
+    }
+
+    private static void Click(int x, int y)
+    {
+        Rectangle desktop = SystemInformation.VirtualScreen;
+        if (!desktop.Contains(x, y)) throw new ArgumentException("click is outside the virtual desktop");
+        var move = new Native.Input { Data = new Native.InputData { Mouse = new Native.MouseInput {
+            X = (int)(((long)x - desktop.Left) * 65536 / desktop.Width + 32768 / desktop.Width),
+            Y = (int)(((long)y - desktop.Top) * 65536 / desktop.Height + 32768 / desktop.Height), Flags = 0xc001 } } };
+        Send(new[] { move,
+            new Native.Input { Data = new Native.InputData { Mouse = new Native.MouseInput { Flags = 2 } } },
+            new Native.Input { Data = new Native.InputData { Mouse = new Native.MouseInput { Flags = 4 } } } });
+    }
+
+    private static void Send(Native.Input[] inputs)
+    {
+        uint sent = Native.SendInput((uint)inputs.Length, inputs, Marshal.SizeOf(typeof(Native.Input)));
+        if (sent == inputs.Length) return;
+        // A partial insertion must not leave our modifiers or mouse button held down.
+        var releases = new List<Native.Input>();
+        foreach (var input in inputs)
+        {
+            if (input.Type == 1 && (input.Data.Keyboard.Flags & 2) != 0) releases.Add(input);
+            else if (input.Type == 0 && input.Data.Mouse.Flags == 4) releases.Add(input);
+        }
+        Native.SendInput((uint)releases.Count, releases.ToArray(), Marshal.SizeOf(typeof(Native.Input)));
+        throw new InvalidOperationException("SendInput inserted " + sent + " of " + inputs.Length + " events; keep the desktop unlocked and target a standard-user app");
+    }
+}
+
 internal static class Native
 {
+    [StructLayout(LayoutKind.Sequential)] internal struct Input { internal uint Type; internal InputData Data; }
+    [StructLayout(LayoutKind.Explicit)] internal struct InputData
+    {
+        [FieldOffset(0)] internal MouseInput Mouse;
+        [FieldOffset(0)] internal KeyboardInput Keyboard;
+    }
+    [StructLayout(LayoutKind.Sequential)] internal struct MouseInput { internal int X, Y; internal uint Data, Flags, Time; internal UIntPtr Extra; }
+    [StructLayout(LayoutKind.Sequential)] internal struct KeyboardInput { internal ushort Key, Scan; internal uint Flags, Time; internal UIntPtr Extra; }
+    [DllImport("user32.dll", SetLastError = true)] internal static extern uint SendInput(uint count, Input[] inputs, int size);
+    [DllImport("user32.dll")] internal static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll")] internal static extern bool SetForegroundWindow(IntPtr window);
+    [DllImport("user32.dll")] internal static extern IntPtr GetForegroundWindow();
+
     internal sealed class Handle : SafeHandleZeroOrMinusOneIsInvalid
     {
         public Handle() : base(true) { }

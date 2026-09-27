@@ -23,6 +23,18 @@ WINVM_RS_LIVE_HOME=/absolute/disposable/home just test-vm
 This test leaves the selected VM running.
 Preserve unrelated VM disks and power states during manual verification, and report live guest coverage separately from host checks.
 
+Refresh the selected state's helper with `guest-setup` when guest code changes, and verify the inbox compiler succeeds before relying on a live result.
+The smoke journey opens a uniquely named Notepad document, locates its editor through UI Automation, clicks it, types Unicode text, saves with a key combination, and invokes a menu by name.
+It checks the saved bytes and cancels its own Notepad job even when an assertion fails.
+Keep desktop journeys sequential because raw input shares the foreground window.
+
+For installer checks, inspect `ui tree` between pages and use exact accessible names with `ui invoke`.
+Use bounds and `click` only when semantic controls are unavailable.
+Check the Finish page and any launch checkbox against the actual launched application, retaining screenshots or tree output as evidence.
+For a Finish page that starts another app, open the installer through the existing Explorer shell: a toolbox `launch` job terminates its descendants when the installer exits.
+Close those shell-launched test apps explicitly after verification.
+Keep application-specific installer scripts and artifacts outside the toolbox implementation.
+
 ## Repository skills and history
 
 `.claude/skills` is a generated, ignored symlink to `.agents/skills`; `just setup` recreates it.
