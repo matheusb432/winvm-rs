@@ -87,7 +87,7 @@ fn classify(package_name: &str) -> Option<Layer> {
     match package_name {
         "winvm-application" => Some(Layer::Application),
         "winvm-infra" => Some(Layer::Infrastructure),
-        "winvm-rs" => Some(Layer::ProcessRoot),
+        "winvm-rs" | "winvm-gui" => Some(Layer::ProcessRoot),
         _ => None,
     }
 }

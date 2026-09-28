@@ -88,6 +88,16 @@ impl DockurConfig {
         &self.home
     }
 
+    #[must_use]
+    pub fn console_address(&self) -> std::net::SocketAddrV4 {
+        let address = if self.settings.bind.is_unspecified() {
+            Ipv4Addr::LOCALHOST
+        } else {
+            self.settings.bind
+        };
+        std::net::SocketAddrV4::new(address, self.settings.web_port.get())
+    }
+
     pub(super) fn readiness_timeout(&self) -> Duration {
         Duration::from_secs(self.settings.readiness_timeout)
     }

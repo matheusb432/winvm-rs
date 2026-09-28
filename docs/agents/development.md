@@ -7,10 +7,15 @@ Keep Just recipes as native tool forwarders and xtask limited to repository-spec
 `just bootstrap` converges Mise tools and runs setup.
 `just setup` fetches Cargo dependencies and refreshes the generated Claude skill bridge.
 Build and run recipes use native Cargo release commands; installation recipes use Cargo's installation model.
+Use `just gui` to run the native console viewer, `just build-gui` to build it, and `just install-gui` to install it alongside the CLI.
 
 `just fmt` formats Rust, TOML, and Markdown, including agent documentation.
 `just check` runs formatting checks, Clippy, ast-grep, and the package dependency gate.
 `just test` forwards arguments directly to Nextest and runs without Docker or a VM by default.
+The GUI protocol tests use a local WebSocket/RFB server to check shared access without authentication, compressed pixels, resolution changes, input release, malformed rectangles, and disconnects.
+For native window inspection without Windows, run `cargo run -p winvm-gui --example console_fixture`, then run the viewer command it prints.
+The fixture displays four colored quadrants and logs received input; F9 changes resolution and F10 sends an invalid rectangle.
+It exits after five minutes.
 
 ## Live VM verification
 

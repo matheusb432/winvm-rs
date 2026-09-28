@@ -10,6 +10,16 @@ _default:
 build:
     cargo build --release -p winvm-rs
 
+# Build the native console viewer.
+[group('build')]
+build-gui:
+    cargo build --release -p winvm-gui
+
+# Install the native console viewer beside the CLI.
+[group('build')]
+install-gui *args:
+    cargo install --path crates/winvm-gui --root "${WINVM_RS_INSTALL_ROOT:-$HOME/.local}" --force "$@"
+
 # Converge developer tools, then hydrate the checkout.
 [group('build')]
 bootstrap *args:
@@ -39,7 +49,7 @@ uninstall *args:
 
 # Verify the checkout and build release artifacts.
 [group('build')]
-ship: check test build
+ship: check test build build-gui
 
 # Report missing tools declared by this checkout.
 [group('quality')]
@@ -111,6 +121,11 @@ up:
 [group('run')]
 vm:
     cargo run --quiet --release -p winvm-rs -- open
+
+# Open the native console viewer for an already running VM.
+[group('run')]
+gui *args:
+    cargo run --quiet --release -p winvm-gui -- "$@"
 
 # Show the CLI command reference.
 [group('run')]

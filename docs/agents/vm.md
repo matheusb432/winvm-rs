@@ -25,6 +25,13 @@ For live verification, use the disposable-home procedure in [Development](develo
 
 ## Desktop inspection and input
 
+The native viewer connects to an already running VM through Dockur's `/websockify` endpoint on the configured browser port.
+It displays the same QEMU console as the browser, including boot and Windows setup, without authenticating a Windows account or switching sessions.
+Use shared VNC access so opening it does not disconnect other viewers.
+Viewer input goes directly to QEMU, independently of the guest job protocol; coordinate it with browser users and guest automation.
+Keep connection attempts bounded and release held input on focus loss or disconnect.
+Closing the viewer must leave VM power and disks unchanged.
+
 `ui tree` lists top-level desktop windows as JSON.
 `ui tree --window TITLE` returns the named window and its control-view descendants with `name`, `control_type`, `automation_id`, physical-pixel `bounds`, `depth`, `enabled`, and `offscreen`.
 Titles and element names match exactly, including case; duplicate titles fail.
@@ -44,9 +51,9 @@ Keep the desktop unlocked and coordinate input with other users of that session.
 
 UI operations and screenshots reject SYSTEM execution in both the host and guest.
 UI commands have a 30-second job deadline; the user agent serializes them and runs each in a disposable process so a blocked UI Automation provider can be terminated.
-Input never reaches the UAC secure desktop, Windows setup, or an unavailable agent.
+Guest-command input never reaches the UAC secure desktop, Windows setup, or an unavailable agent.
 It cannot automate elevated apps through the standard-user session.
-Host QEMU input is a separate feature.
+The native console viewer and browser send host QEMU input and are not constrained by those guest-agent restrictions.
 
 These operations extend protocol 3 without changing its version.
 Older helpers return `unknown operation`; refresh an existing state with `guest-setup` and run its printed installer before using the commands.

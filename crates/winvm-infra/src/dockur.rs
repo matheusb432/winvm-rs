@@ -23,12 +23,7 @@ impl Dockur {
 
     #[must_use]
     pub fn viewer(&self) -> String {
-        let address = if self.config.settings.bind.is_unspecified() {
-            std::net::Ipv4Addr::LOCALHOST
-        } else {
-            self.config.settings.bind
-        };
-        format!("http://{address}:{}", self.config.settings.web_port)
+        format!("http://{}", self.config.console_address())
     }
 
     fn start_vm(&self) -> Result<()> {

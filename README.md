@@ -112,6 +112,35 @@ The commands extend guest protocol 3. If an older helper reports `unknown operat
 
 The browser viewer is useful for setup and observation. Dockur recommends RDP for regular desktop work. Connect to the configured RDP port and sign in as `winvm`; its generated password is available inside the guest's Winlogon configuration. The account is intentionally standard, so additional Windows policy may be needed to allow RDP sign-in. See [Dockur's desktop guidance](https://github.com/dockur/windows#how-do-i-connect-using-rdp).
 
+### Native console viewer
+
+`winvm-gui` is a minimal Iced viewer for the same QEMU console displayed in the browser.
+It connects automatically, without a Windows username or password prompt, and shows boot, installation, and the current Windows desktop.
+If Windows is locked, its lock screen appears inside the viewer.
+
+```bash
+winvm-rs up
+just gui
+# Optional installation:
+just install-gui
+winvm-gui --home /absolute/path/to/runtime-home
+```
+
+The viewer uses the same `--home` / `WINVM_RS_HOME` resolution as the CLI and connects to `bind` and `web_port` from `config.toml` through Dockur's existing `/websockify` endpoint.
+An unspecified bind address becomes loopback.
+It uses shared VNC access, so the browser and native viewer can remain connected to the same console.
+Keep input coordinated between viewers.
+
+The display scales to fit the window and follows resolution changes made by the guest.
+Click the console to send keyboard and mouse input, including left, middle, and right buttons and scrolling.
+Ctrl+Alt+G releases input; losing window focus also releases held keys and buttons.
+Closing or disconnecting the viewer leaves VM power, disks, and the Windows console session unchanged.
+The viewer does not start the VM; use Reconnect if the console is temporarily unavailable.
+
+This version uses ZRLE, CopyRect, and raw framebuffer decoding.
+Clipboard, audio, file transfer, IME composition, and changing the guest resolution from the window size are not included.
+The guest UI Automation commands keep their existing standard-user restrictions; the native viewer sends input directly to QEMU's console, as the browser does.
+
 ## Configuration and networking
 
 The runtime home is resolved from `--home`, then `WINVM_RS_HOME`, then `$XDG_DATA_HOME/winvm-rs`, or `$HOME/.local/share/winvm-rs`. It must be absolute. Nothing depends on the build checkout or current directory.
