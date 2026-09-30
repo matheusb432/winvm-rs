@@ -1,9 +1,13 @@
 use std::{num::NonZeroU64, path::PathBuf};
 
 use clap::{Args, Parser, Subcommand};
-use winvm_application::vm::{
-    JobId, StateName,
-    ui::{InputText, KeyCombo, UiName},
+use winvm_application::{
+    guest::{
+        JobId,
+        request::JobTimeoutSeconds,
+        ui::{InputText, KeyCombo, UiName},
+    },
+    states::StateName,
 };
 
 #[derive(Parser)]
@@ -114,8 +118,8 @@ pub(super) struct JobOptions {
     #[arg(long)]
     pub(super) elevated: bool,
     /// Kill the process tree after this many seconds (maximum: 604800).
-    #[arg(long, default_value = "300", value_parser = duration_seconds)]
-    pub(super) timeout: NonZeroU64,
+    #[arg(long = "timeout", default_value = "300", value_name = "SECONDS")]
+    pub(super) timeout_seconds: JobTimeoutSeconds,
 }
 
 #[derive(Args)]
@@ -196,21 +200,11 @@ pub(super) enum JobsCommand {
     Wait {
         id: JobId,
         /// Bound this host-side wait; does not cancel the guest job.
-        #[arg(long, default_value = "300", value_parser = duration_seconds)]
-        timeout: NonZeroU64,
+        #[arg(long = "timeout", default_value = "300", value_name = "SECONDS")]
+        timeout_seconds: JobTimeoutSeconds,
     },
     /// Terminate the command and all descendants it owns.
     Cancel {
         id: JobId,
     },
-}
-
-fn duration_seconds(value: &str) -> Result<NonZeroU64, String> {
-    let seconds = value
-        .parse::<NonZeroU64>()
-        .map_err(|error| error.to_string())?;
-    if seconds.get() > 604_800 {
-        return Err("timeout cannot exceed 604800 seconds".into());
-    }
-    Ok(seconds)
 }

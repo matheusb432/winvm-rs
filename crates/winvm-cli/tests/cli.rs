@@ -14,8 +14,17 @@ fn usage_errors_do_not_resolve_configuration() {
         vec!["state", "reset", "default", "--fresh", "--from", "base"],
         vec!["exec"],
         vec!["exec", "--timeout", "0", "--", "whoami"],
+        vec!["exec", "--timeout", "0.5", "--", "whoami"],
+        vec!["exec", "--timeout", "604801", "--", "whoami"],
         vec!["exec", "--timeout", "18446744073709551615", "--", "whoami"],
         vec!["jobs", "show", "../escape"],
+        vec![
+            "jobs",
+            "wait",
+            "0123456789abcdef0123456789abcdef",
+            "--timeout",
+            "604801",
+        ],
         vec!["ui"],
         vec!["ui", "invoke", "--window", "Notepad"],
         vec!["ui", "tree", "--window", ""],
@@ -141,6 +150,19 @@ mod linux {
                 "Mounts": [{"Source": self.state(name).join("storage"), "Destination": "/storage"}]
             }]).to_string())
         }
+
+        fn guest_control(&self) -> std::io::Result<std::path::PathBuf> {
+            self.create("base");
+            self.running("base", self.root.path())?;
+            let control = self.state("base").join("shared/.winvm");
+            fs::create_dir_all(control.join("jobs"))?;
+            fs::write(control.join("session"), "boot-one")?;
+            fs::write(
+                control.join("heartbeat-user.json"),
+                json!({"session":"boot-one", "instance":"agent-one", "protocol":3,"elevated":false}).to_string(),
+            )?;
+            Ok(control)
+        }
     }
 
     #[test]
@@ -173,12 +195,7 @@ mod linux {
         ];
         for (arguments, expected) in cases {
             let home = Home::new().unwrap();
-            home.create("base");
-            home.running("base", home.root.path()).unwrap();
-            let control = home.state("base").join("shared/.winvm");
-            fs::create_dir_all(control.join("jobs")).unwrap();
-            fs::write(control.join("session"), "boot-one").unwrap();
-            fs::write(control.join("heartbeat-user.json"), json!({"session":"boot-one", "instance":"agent-one", "protocol":3,"elevated":false}).to_string()).unwrap();
+            let control = home.guest_control().unwrap();
             let worker = thread::spawn(move || {
                 let path = pending_job(&control).unwrap();
                 let request: Value =
@@ -198,7 +215,7 @@ mod linux {
                     "{\"elements\":[],\"truncated\":false}\n",
                 )
                 .unwrap();
-                fs::write(path.join("result.json"), json!({"id":request["id"],"phase":"exited","exit_code":0,"pid":42,"user":"TEST\\winvm","elevated":false,"error":null}).to_string()).unwrap();
+                write_guest_result(&path, &request, "exited", Some(0), None).unwrap();
             });
             home.command_plain()
                 .args(arguments)
@@ -370,6 +387,8 @@ mod linux {
         for arguments in [
             vec!["script", "invalid.txt"],
             vec!["script", "setup.cmd", "--", "%PATH%"],
+            vec!["script", "missing.cmd"],
+            vec!["send", "missing-file", "%USERPROFILE%\\upload"],
             vec!["get", "", "download"],
         ] {
             home.command().args(arguments).assert().code(1);
@@ -425,20 +444,71 @@ mod linux {
     }
 
     #[test]
-    fn guest_arguments_results_and_exit_codes_survive_the_cli_boundary() {
+    fn readiness_requires_a_fresh_heartbeat_for_the_current_user_session() {
         let home = Home::new().unwrap();
-        home.create("base");
-        home.running("base", home.root.path()).unwrap();
-        let control = home.state("base").join("shared/.winvm");
-        fs::create_dir_all(control.join("jobs")).unwrap();
-        fs::write(control.join("session"), "boot-one").unwrap();
+        let control = home.guest_control().unwrap();
+        let heartbeat = control.join("heartbeat-user.json");
+        for (session, elevated, expected) in [
+            ("boot-one", false, true),
+            ("previous-boot", false, false),
+            ("boot-one", true, false),
+        ] {
+            fs::write(
+                &heartbeat,
+                json!({"session":session, "protocol":3, "elevated":elevated}).to_string(),
+            )
+            .unwrap();
+            let output = home
+                .command()
+                .arg("status")
+                .assert()
+                .success()
+                .get_output()
+                .stdout
+                .clone();
+            assert_eq!(
+                serde_json::from_slice::<Value>(&output).unwrap()["guest_ready"],
+                expected
+            );
+        }
         fs::write(
-            control.join("heartbeat-user.json"),
-            json!({"session":"boot-one", "instance":"agent-one", "protocol":3,"elevated":false})
-                .to_string(),
+            &heartbeat,
+            json!({"session":"boot-one", "protocol":3, "elevated":false}).to_string(),
         )
         .unwrap();
-        let worker_control = control.clone();
+        fs::File::options()
+            .write(true)
+            .open(&heartbeat)
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - Duration::from_secs(10))
+            .unwrap();
+        home.command()
+            .arg("status")
+            .assert()
+            .success()
+            .stdout(contains("\"guest_ready\":false"));
+        fs::remove_file(&heartbeat).unwrap();
+        home.command()
+            .arg("status")
+            .assert()
+            .success()
+            .stdout(contains("\"guest_ready\":false"));
+        fs::write(
+            &heartbeat,
+            json!({"session":"boot-one", "protocol":2, "elevated":false}).to_string(),
+        )
+        .unwrap();
+        home.command()
+            .arg("status")
+            .assert()
+            .code(1)
+            .stderr(contains("guest helper is outdated"));
+    }
+
+    #[test]
+    fn guest_arguments_results_and_exit_codes_survive_the_cli_boundary() {
+        let home = Home::new().unwrap();
+        let worker_control = home.guest_control().unwrap();
         let worker = thread::spawn(move || {
             let path = pending_job(&worker_control).unwrap();
             let request: Value =
@@ -451,9 +521,10 @@ mod linux {
             assert_eq!(request["session"], "boot-one");
             fs::write(path.join("stdout"), "native output\n").unwrap();
             fs::write(path.join("stderr"), "native error\n").unwrap();
-            fs::write(path.join("result.json"), json!({"id": request["id"],"phase":"exited","exit_code":7,"pid":42,"user":"TEST\\winvm","elevated":false,"error":null}).to_string()).unwrap();
+            write_guest_result(&path, &request, "exited", Some(7), None).unwrap();
         });
-        home.command()
+        let output = home
+            .command()
             .args([
                 "exec",
                 "--",
@@ -466,9 +537,302 @@ mod linux {
             .assert()
             .code(1)
             .stdout(contains("native output"))
-            .stdout(contains("\"exit_code\":7"));
+            .stdout(contains("\"exit_code\":7"))
+            .get_output()
+            .stdout
+            .clone();
         worker.join().unwrap();
+        let outcome: Value = serde_json::from_slice(&output).unwrap();
+        let id = outcome["job"]["id"].as_str().unwrap();
+        let waited = home
+            .command()
+            .args(["jobs", "wait", id, "--timeout", "1"])
+            .assert()
+            .code(1)
+            .get_output()
+            .stdout
+            .clone();
+        assert_eq!(serde_json::from_slice::<Value>(&waited).unwrap(), outcome);
+        let logs = home
+            .command()
+            .args(["jobs", "logs", id, "--tail", "4"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&logs).unwrap(),
+            json!({
+                "stdout": "put\n", "stderr": "ror\n", "truncated": true,
+            })
+        );
     }
+
+    #[test]
+    fn transfers_publish_only_successful_guest_results() {
+        for (phase, exit_code) in [("exited", Some(0)), ("exited", Some(7)), ("failed", None)] {
+            let home = Home::new().unwrap();
+            let control = home.guest_control().unwrap();
+            let destination = home.root.path().join("download");
+            let worker = thread::spawn(move || {
+                let path = pending_job(&control).unwrap();
+                let request: Value =
+                    serde_json::from_slice(&fs::read(path.join("request.json")).unwrap()).unwrap();
+                assert_eq!(request["operation"], "get");
+                fs::write(path.join("payload"), "downloaded bytes").unwrap();
+                write_guest_result(&path, &request, phase, exit_code, None).unwrap();
+            });
+            let succeeded = phase == "exited" && exit_code == Some(0);
+            home.command()
+                .args(["get", "%USERPROFILE%\\document.txt"])
+                .arg(&destination)
+                .assert()
+                .code(i32::from(!succeeded));
+            worker.join().unwrap();
+            if succeeded {
+                assert_eq!(
+                    fs::read_to_string(&destination).unwrap(),
+                    "downloaded bytes"
+                );
+            } else {
+                assert!(!destination.exists());
+            }
+        }
+    }
+
+    #[test]
+    fn scripts_uploads_and_screenshots_preserve_the_guest_protocol() {
+        for (operation, mut expected, timeout_seconds, payload) in [
+            (
+                "script",
+                json!({"operation":"script", "script":"@echo off\r\n@echo 日本語\r\n", "arguments":["literal argument"], "desktop":false}),
+                300,
+                None,
+            ),
+            (
+                "send",
+                json!({"operation":"send", "destination":"%USERPROFILE%\\upload", "replace":true, "manifest":{"children":{
+                    "日本語.txt":{"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+                    "empty":{"children":{}},
+                }}}),
+                300,
+                None,
+            ),
+            (
+                "screenshot",
+                json!({"operation":"screenshot"}),
+                30,
+                Some(&b"\x89PNG\r\n\x1a\nfixture"[..]),
+            ),
+        ] {
+            let home = Home::new().unwrap();
+            let control = home.guest_control().unwrap();
+            let source = home.root.path().join("input.cmd");
+            fs::write(&source, "\u{feff}@echo off\n@echo 日本語\n").unwrap();
+            let upload = home.root.path().join("upload");
+            fs::create_dir(&upload).unwrap();
+            fs::write(upload.join("日本語.txt"), "abc").unwrap();
+            fs::create_dir(upload.join("empty")).unwrap();
+            let screenshot = home.root.path().join("screenshot.png");
+            let worker = thread::spawn(move || {
+                let directory = pending_job(&control).unwrap();
+                let request: Value =
+                    serde_json::from_slice(&fs::read(directory.join("request.json")).unwrap())
+                        .unwrap();
+                let fields = expected.as_object_mut().unwrap();
+                fields.insert(
+                    "id".into(),
+                    json!(directory.file_name().unwrap().to_str().unwrap()),
+                );
+                fields.insert("session".into(), json!("boot-one"));
+                fields.insert("elevated".into(), json!(false));
+                fields.insert("timeout".into(), json!(timeout_seconds));
+                fields.insert("agent_instance".into(), json!("agent-one"));
+                fields.insert("deadline_uptime_ms".into(), json!(timeout_seconds * 1000));
+                assert_eq!(request, expected);
+                write_guest_result(&directory, &request, "exited", Some(0), payload).unwrap();
+                directory
+            });
+            let mut command = home.command();
+            match operation {
+                "script" => {
+                    command
+                        .arg("script")
+                        .arg(&source)
+                        .args(["--", "literal argument"]);
+                }
+                "send" => {
+                    command
+                        .arg("send")
+                        .arg(&upload)
+                        .args(["%USERPROFILE%\\upload", "--force"]);
+                }
+                _ => {
+                    command.arg("screenshot").arg(&screenshot);
+                }
+            }
+            command.assert().success();
+            let directory = worker.join().unwrap();
+            if operation == "screenshot" {
+                assert_eq!(fs::read(screenshot).unwrap(), b"\x89PNG\r\n\x1a\nfixture");
+            }
+            if operation == "send" {
+                assert_eq!(
+                    fs::read_to_string(directory.join("payload/日本語.txt")).unwrap(),
+                    "abc"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn job_records_reject_mismatched_ids_identities_and_phases() {
+        let id = "0123456789abcdef0123456789abcdef";
+        let other_id = "fedcba9876543210fedcba9876543210";
+        for (file, phase, record_id, elevated, message) in [
+            (
+                "result.json",
+                "exited",
+                other_id,
+                false,
+                "unexpected job id",
+            ),
+            (
+                "result.json",
+                "exited",
+                id,
+                true,
+                "unexpected execution identity",
+            ),
+            ("result.json", "running", id, false, "unexpected job phase"),
+            ("running.json", "exited", id, false, "unexpected job phase"),
+        ] {
+            let home = Home::new().unwrap();
+            let directory = home.guest_control().unwrap().join("jobs").join(id);
+            fs::create_dir(&directory).unwrap();
+            fs::write(
+                directory.join("request.json"),
+                json!({"id":id, "session":"boot-one", "elevated":false}).to_string(),
+            )
+            .unwrap();
+            fs::write(directory.join(file), json!({"id":record_id, "phase":phase, "exit_code":0, "pid":42, "user":"TEST\\winvm", "elevated":elevated, "error":null}).to_string()).unwrap();
+            home.command()
+                .args(["jobs", "show", id])
+                .assert()
+                .code(1)
+                .stdout("")
+                .stderr(contains(message));
+        }
+    }
+
+    #[test]
+    fn cancellation_rejects_request_metadata_from_another_job() {
+        let home = Home::new().unwrap();
+        let id = "0123456789abcdef0123456789abcdef";
+        let directory = home.guest_control().unwrap().join("jobs").join(id);
+        fs::create_dir(&directory).unwrap();
+        fs::write(directory.join("request.json"), json!({"id":"fedcba9876543210fedcba9876543210", "session":"boot-one", "elevated":false}).to_string()).unwrap();
+        home.command()
+            .args(["jobs", "cancel", id])
+            .assert()
+            .code(1)
+            .stderr(contains("unexpected job id"));
+        assert!(!directory.join("cancel").exists());
+    }
+
+    #[test]
+    fn mismatched_job_results_cannot_publish_another_jobs_download() {
+        let home = Home::new().unwrap();
+        let control = home.guest_control().unwrap();
+        let other_id = "fedcba9876543210fedcba9876543210";
+        let other_directory = control.join("jobs").join(other_id);
+        fs::create_dir(&other_directory).unwrap();
+        fs::write(
+            other_directory.join("request.json"),
+            json!({"id":other_id, "session":"boot-one", "elevated":false}).to_string(),
+        )
+        .unwrap();
+        fs::write(other_directory.join("payload"), "unrelated download").unwrap();
+        let destination = home.root.path().join("download");
+        let worker = thread::spawn(move || {
+            let directory = pending_job(&control).unwrap();
+            let result_request = json!({"id":other_id});
+            write_guest_result(
+                &directory,
+                &result_request,
+                "exited",
+                Some(0),
+                Some(b"requested download"),
+            )
+            .unwrap();
+        });
+        home.command()
+            .args(["get", "%USERPROFILE%\\document.txt"])
+            .arg(&destination)
+            .assert()
+            .code(1)
+            .stdout("")
+            .stderr(contains("unexpected job id"));
+        worker.join().unwrap();
+        assert!(!destination.exists());
+        assert_eq!(
+            fs::read_to_string(other_directory.join("payload")).unwrap(),
+            "unrelated download"
+        );
+    }
+
+    #[test]
+    fn detached_guest_commands_return_without_waiting_for_a_result() {
+        for timeout_seconds in ["1", "300", "604800"] {
+            let home = Home::new().unwrap();
+            let control = home.guest_control().unwrap();
+            let output = home
+                .command()
+                .args([
+                    "exec",
+                    "--detach",
+                    "--timeout",
+                    timeout_seconds,
+                    "--",
+                    "whoami",
+                ])
+                .assert()
+                .success()
+                .get_output()
+                .stdout
+                .clone();
+            let outcome: Value = serde_json::from_slice(&output).unwrap();
+            assert_eq!(outcome["phase"], "queued");
+            let directory = control.join("jobs").join(outcome["id"].as_str().unwrap());
+            assert!(directory.join("ready").exists());
+            assert!(!directory.join("result.json").exists());
+            let request: Value =
+                serde_json::from_slice(&fs::read(directory.join("request.json")).unwrap()).unwrap();
+            assert_eq!(request["timeout"], timeout_seconds.parse::<u64>().unwrap());
+        }
+    }
+
+    fn write_guest_result(
+        directory: &Path,
+        request: &Value,
+        phase: &str,
+        exit_code: Option<i32>,
+        payload: Option<&[u8]>,
+    ) -> std::io::Result<()> {
+        if let Some(payload) = payload {
+            fs::write(directory.join("payload"), payload)?;
+        }
+        fs::write(
+            directory.join("result.json"),
+            json!({
+                "id":request["id"], "phase":phase, "exit_code":exit_code, "pid":42,
+                "user":"TEST\\winvm", "elevated":false, "error":null,
+            })
+            .to_string(),
+        )
+    }
+
     fn pending_job(control: &Path) -> std::io::Result<std::path::PathBuf> {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {

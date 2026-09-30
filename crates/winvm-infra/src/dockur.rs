@@ -1,7 +1,11 @@
 use std::{fs::OpenOptions, time::Duration};
 
 use anyhow::{Context, Result, ensure};
-use winvm_application::vm::{Error, GuestRequest, JobId, JobInfo, PowerState, VmClient, VmStatus};
+use winvm_application::{
+    error::Error,
+    guest::{GuestClient, JobId, JobInfo, JobLogs, request::GuestRequest},
+    vm::{PowerState, VmClient, VmStatus},
+};
 
 mod config;
 mod docker;
@@ -88,6 +92,12 @@ impl VmClient for Dockur {
     fn stop(&self) -> Result<(), Error> {
         self.stop_vm().map_err(backend_error)
     }
+    fn viewer(&self) -> String {
+        self.viewer()
+    }
+}
+
+impl GuestClient for Dockur {
     fn guest_ready(&self, elevated: bool) -> Result<bool, Error> {
         if !self.connect_share().map_err(backend_error)? {
             return Ok(false);
@@ -103,11 +113,20 @@ impl VmClient for Dockur {
     fn job(&self, id: &JobId) -> Result<JobInfo, Error> {
         self.inspect_job(id).map_err(backend_error)
     }
+    fn jobs(&self) -> Result<Vec<JobInfo>, Error> {
+        self.list_jobs().map_err(backend_error)
+    }
+    fn logs(&self, id: &JobId, tail: u64) -> Result<JobLogs, Error> {
+        self.read_job_logs(id, tail).map_err(backend_error)
+    }
     fn cancel(&self, id: &JobId) -> Result<(), Error> {
         self.cancel_job(id).map_err(backend_error)
     }
     fn finish_transfer(&self, id: &JobId, request: &GuestRequest) -> Result<(), Error> {
         self.collect_transfer(id, request).map_err(backend_error)
+    }
+    fn prepare_guest(&self) -> Result<String, Error> {
+        self.stage_guest_setup().map_err(backend_error)
     }
 }
 

@@ -2,7 +2,11 @@ use std::io::{self, Write};
 
 use anyhow::Result;
 use serde::Serialize;
-use winvm_application::vm::{JobInfo, StateInfo, VmStatus};
+use winvm_application::{
+    guest::{JobInfo, JobLogs, JobOutput},
+    states::StateInfo,
+    vm::VmStatus,
+};
 
 pub(super) fn json(value: &impl Serialize) -> Result<()> {
     let mut stdout = io::stdout().lock();
@@ -86,4 +90,34 @@ pub(super) fn jobs(jobs: &[JobInfo], structured: bool) -> Result<()> {
         }
     }
     Ok(())
+}
+
+pub(super) fn logs(logs: &JobLogs, structured: bool) -> Result<()> {
+    if structured {
+        return json(logs);
+    }
+    io::stdout().write_all(logs.stdout.as_bytes())?;
+    io::stderr().write_all(logs.stderr.as_bytes())?;
+    Ok(())
+}
+
+pub(super) fn job_result(result: &JobOutput, structured: bool) -> Result<bool> {
+    if structured {
+        json(result)?;
+    } else {
+        logs(&result.logs, false)?;
+        let job = &result.job;
+        if !job.succeeded() {
+            eprintln!(
+                "job {}: {:?}, guest exit code {:?}{}",
+                job.id,
+                job.phase,
+                job.exit_code,
+                job.error
+                    .as_ref()
+                    .map_or(String::new(), |error| format!(": {error}"))
+            );
+        }
+    }
+    Ok(result.job.succeeded())
 }

@@ -20,6 +20,9 @@ Ordinary guest commands may start the selected VM and leave it running.
 
 Do not replay requests after a helper restart.
 Keep host request generation and guest request handling consistent when changing the protocol.
+Bind job metadata and results to their job ID and submitted execution identity.
+Running records must report `running`; result records must report a terminal phase.
+Malformed records fail inspection or waiting before a transfer can be published.
 
 For live verification, use the disposable-home procedure in [Development](development.md#live-vm-verification).
 

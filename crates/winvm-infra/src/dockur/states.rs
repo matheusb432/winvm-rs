@@ -1,21 +1,21 @@
-use std::{
-    fs,
-    path::{Path, PathBuf},
-};
+use std::{fs, path::PathBuf};
 
 use anyhow::{Context, Result, ensure};
-use winvm_application::vm::{
-    Error, StateInfo, StateName,
-    manage_states::{ChangeState, StateSource, StateStore},
+use winvm_application::{
+    error::Error,
+    states::{
+        StateInfo, StateName, StateStore,
+        change_state::{ChangeState, StateSource},
+    },
 };
 
 use super::{
     Dockur, backend_error,
-    filesystem::{atomic_write, copy_tree, lock, random_hex},
+    filesystem::{atomic_write, copy_tree, lock, random_hex, replace_path},
 };
 
 impl Dockur {
-    pub fn states(&self) -> Result<Vec<StateInfo>> {
+    fn list_states(&self) -> Result<Vec<StateInfo>> {
         let selected = self.selected()?;
         let root = self.config.home.join("states");
         if !root.exists() {
@@ -105,7 +105,7 @@ impl Dockur {
                 Self::require_unmounted(&destination)?;
                 let staged = self.stage_state(&source)?;
                 self.detach_container()?;
-                replace_directory(staged.path(), &destination)?;
+                replace_path(staged.path(), &destination)?;
             }
             ChangeState::Remove(name) => {
                 let path = self.require_state(&name)?;
@@ -164,59 +164,10 @@ impl Dockur {
 }
 
 impl StateStore for Dockur {
+    fn states(&self) -> Result<Vec<StateInfo>, Error> {
+        self.list_states().map_err(backend_error)
+    }
     fn change(&self, change: ChangeState) -> Result<(), Error> {
         self.change_state(change).map_err(backend_error)
-    }
-}
-
-pub(super) fn replace_directory(source: &Path, destination: &Path) -> Result<()> {
-    let parent = destination.parent().context("destination has no parent")?;
-    let backup = tempfile::Builder::new()
-        .prefix(".replaced-")
-        .tempdir_in(parent)?;
-    let old = backup.path().join("state");
-    fs::rename(destination, &old)?;
-    if let Err(error) = fs::rename(source, destination) {
-        if let Err(restore) = fs::rename(&old, destination) {
-            let recovery = backup.keep();
-            anyhow::bail!(
-                "replace failed: {error}; rollback failed: {restore}; original state is preserved at {}",
-                recovery.join("state").display()
-            );
-        }
-        return Err(error).context("replace state; original state restored");
-    }
-    backup
-        .close()
-        .context("state replaced, but removing its old disk failed")?;
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn failed_replacement_restores_the_original_directory() {
-        let root = tempfile::tempdir().unwrap();
-        let destination = root.path().join("state");
-        fs::create_dir(&destination).unwrap();
-        fs::write(destination.join("disk"), "original").unwrap();
-        assert!(replace_directory(&root.path().join("missing"), &destination).is_err());
-        assert_eq!(
-            fs::read_to_string(destination.join("disk")).unwrap(),
-            "original"
-        );
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn copies_reject_symlinks_instead_of_reading_outside_the_source() {
-        let root = tempfile::tempdir().unwrap();
-        let source = root.path().join("source");
-        fs::create_dir(&source).unwrap();
-        std::os::unix::fs::symlink("/etc", source.join("outside")).unwrap();
-        assert!(copy_tree(&source, &root.path().join("copy")).is_err());
-        assert!(!root.path().join("copy").exists());
     }
 }

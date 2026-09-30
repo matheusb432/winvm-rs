@@ -47,3 +47,4 @@ Portable repository skills belong in `.agents/skills`.
 Global Rust skills come from the harness and must not be vendored.
 
 The original wrapper is retained at Git tag `archive/before-toolbox`.
+The implementation before the application workflow refactor is retained at `archive/before-vsa-refactor`.

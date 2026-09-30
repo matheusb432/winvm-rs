@@ -147,7 +147,7 @@ impl Dockur {
 
     pub(super) fn create_arguments(
         &self,
-        state: &winvm_application::vm::StateName,
+        state: &winvm_application::states::StateName,
     ) -> Result<Vec<String>> {
         let settings = &self.config.settings;
         let root = self.state_path(state);

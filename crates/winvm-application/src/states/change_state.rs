@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use cqrsy::command;
 
-use super::{Error, StateName};
+use super::{StateInfo, StateName, StateStore};
+use crate::error::Error;
 
 #[derive(Debug)]
 pub enum StateSource {
@@ -25,13 +26,8 @@ pub enum ChangeState {
     Remove(StateName),
 }
 
-pub trait StateStore {
-    /// Apply the change under the same lock used by VM startup and shutdown.
-    fn change(&self, change: ChangeState) -> Result<(), Error>;
-}
-
 #[command]
-pub fn execute(change: ChangeState, store: &impl StateStore) -> Result<(), Error> {
+pub fn execute(change: ChangeState, store: &impl StateStore) -> Result<Vec<StateInfo>, Error> {
     if let ChangeState::Create {
         name,
         source: StateSource::Clone(source),
@@ -46,7 +42,8 @@ pub fn execute(change: ChangeState, store: &impl StateStore) -> Result<(), Error
             "source and destination states must differ".into(),
         ));
     }
-    store.change(change)
+    store.change(change)?;
+    store.states()
 }
 
 #[cfg(test)]
@@ -54,10 +51,13 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::vm::manage_states;
+    use crate::states::change_state;
 
     struct RecordingStore(Cell<bool>);
     impl StateStore for RecordingStore {
+        fn states(&self) -> Result<Vec<StateInfo>, Error> {
+            Ok(Vec::new())
+        }
         fn change(&self, _: ChangeState) -> Result<(), Error> {
             self.0.set(true);
             Ok(())
@@ -68,7 +68,7 @@ mod tests {
     fn reset_from_itself_is_rejected_before_storage_effects() {
         let store = RecordingStore(Cell::new(false));
         let name = StateName::try_new("prepared".to_owned()).unwrap();
-        let result = manage_states::execute(
+        let result = change_state::execute(
             ChangeState::Reset {
                 name: name.clone(),
                 source: StateSource::Clone(name),

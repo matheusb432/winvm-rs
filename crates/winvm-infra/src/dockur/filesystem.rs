@@ -158,3 +158,77 @@ pub(super) fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T
     );
     serde_json::from_slice(&bytes).with_context(|| format!("decode {}", path.display()))
 }
+
+pub(super) fn replace_path(source: &Path, destination: &Path) -> Result<()> {
+    let parent = destination.parent().context("destination has no parent")?;
+    let backup = tempfile::Builder::new()
+        .prefix(".replaced-")
+        .tempdir_in(parent)?;
+    let old = backup.path().join("previous");
+    fs::rename(destination, &old)?;
+    if let Err(error) = fs::rename(source, destination) {
+        if let Err(restore) = fs::rename(&old, destination) {
+            let recovery = backup.keep();
+            anyhow::bail!(
+                "replace failed: {error}; rollback failed: {restore}; original contents are preserved at {}",
+                recovery.join("previous").display()
+            );
+        }
+        return Err(error).context("replace path; original contents restored");
+    }
+    backup
+        .close()
+        .context("path replaced, but removing its previous contents failed")?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_replacement_restores_the_original_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let destination = root.path().join("state");
+        fs::create_dir(&destination).unwrap();
+        fs::write(destination.join("disk"), "original").unwrap();
+        assert!(replace_path(&root.path().join("missing"), &destination).is_err());
+        assert_eq!(
+            fs::read_to_string(destination.join("disk")).unwrap(),
+            "original"
+        );
+    }
+
+    #[test]
+    fn replacement_handles_downloaded_files_and_state_directories() {
+        for directory in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let source = root.path().join("source");
+            let destination = root.path().join("destination");
+            let (source_content, destination_content) = if directory {
+                fs::create_dir(&source).unwrap();
+                fs::create_dir(&destination).unwrap();
+                (source.join("content"), destination.join("content"))
+            } else {
+                (source.clone(), destination.clone())
+            };
+            fs::write(source_content, "new").unwrap();
+            fs::write(&destination_content, "old").unwrap();
+            replace_path(&source, &destination).unwrap();
+            assert_eq!(fs::read_to_string(destination_content).unwrap(), "new");
+            assert!(!source.exists());
+            assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copies_reject_symlinks_instead_of_reading_outside_the_source() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        fs::create_dir(&source).unwrap();
+        std::os::unix::fs::symlink("/etc", source.join("outside")).unwrap();
+        assert!(copy_tree(&source, &root.path().join("copy")).is_err());
+        assert!(!root.path().join("copy").exists());
+    }
+}

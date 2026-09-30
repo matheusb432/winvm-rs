@@ -11,11 +11,22 @@ use anyhow::{Context, Result};
 use clap::Parser;
 use cli::{Cli, Command, Execute, JobOptions, JobsCommand, StateCommand, UiCommand};
 use serde_json::json;
-use winvm_application::vm::{
-    Exec, GuestAction, GuestRequest, JobInfo, VmClient,
-    manage_states::{self, ChangeState, StateSource},
-    run_guest,
-    ui::UiAction,
+use winvm_application::{
+    guest::{
+        cancel_job, get_job,
+        get_job_logs::{self, GetJobLogs},
+        list_jobs, prepare_guest,
+        request::{Exec, GuestAction, GuestRequest, JobTimeoutSeconds},
+        run_guest::{self, RunGuest, RunGuestOk},
+        ui::UiAction,
+        wait_for_job::WaitForJob,
+        wait_for_job_output,
+    },
+    states::{
+        change_state::{self, ChangeState, StateSource},
+        list_states,
+    },
+    vm::{get_status, open_console, start_vm, stop_vm},
 };
 use winvm_infra::dockur::{Dockur, DockurConfig};
 
@@ -47,18 +58,15 @@ fn run(cli: Cli) -> Result<bool> {
     let structured = cli.json;
     match cli.command {
         Command::Up => {
-            vm.start()?;
             if !structured {
                 eprintln!("waiting for Windows guest control...");
             }
-            run_guest::wait_until_ready(&vm, false)?;
-            output::status(&vm.status()?, structured)?;
+            output::status(&start_vm::execute((), &vm)?, structured)?;
         }
         Command::Down => {
-            vm.stop()?;
-            output::status(&vm.status()?, structured)?;
+            output::status(&stop_vm::execute((), &vm)?, structured)?;
         }
-        Command::Status => output::status(&vm.status()?, structured)?,
+        Command::Status => output::status(&get_status::execute((), &vm)?, structured)?,
         Command::Open => open(&vm, structured)?,
         Command::State { command } => change_state(command, &vm, structured)?,
         Command::Exec(exec) => return execute_command(exec, false, &vm, structured),
@@ -138,8 +146,7 @@ fn run(cli: Cli) -> Result<bool> {
 }
 
 fn open(vm: &Dockur, structured: bool) -> Result<()> {
-    vm.start()?;
-    let url = vm.viewer();
+    let url = open_console::execute((), vm)?;
     process::Command::new("xdg-open")
         .arg(&url)
         .stdin(Stdio::null())
@@ -160,7 +167,7 @@ fn desktop(action: GuestAction, vm: &Dockur, structured: bool) -> Result<bool> {
         action,
         JobOptions {
             elevated: false,
-            timeout: std::num::NonZeroU64::MIN.saturating_add(29),
+            timeout_seconds: JobTimeoutSeconds::try_new(30)?,
         },
         false,
         vm,
@@ -169,7 +176,7 @@ fn desktop(action: GuestAction, vm: &Dockur, structured: bool) -> Result<bool> {
 }
 
 fn guest_setup(vm: &Dockur, structured: bool) -> Result<()> {
-    let installer = vm.prepare_guest()?;
+    let installer = prepare_guest::execute((), vm)?;
     if structured {
         output::json(
             &json!({"installer": installer, "requires_elevation": true, "restarts_windows": true}),
@@ -185,7 +192,7 @@ fn guest_setup(vm: &Dockur, structured: bool) -> Result<()> {
 
 fn change_state(command: StateCommand, vm: &Dockur, structured: bool) -> Result<()> {
     let change = match command {
-        StateCommand::List => return output::states(&vm.states()?, structured),
+        StateCommand::List => return output::states(&list_states::execute((), vm)?, structured),
         StateCommand::Create { name } => ChangeState::Create {
             name,
             source: StateSource::Fresh,
@@ -209,8 +216,7 @@ fn change_state(command: StateCommand, vm: &Dockur, structured: bool) -> Result<
         },
         StateCommand::Remove { name } => ChangeState::Remove(name),
     };
-    manage_states::execute(change, vm)?;
-    output::states(&vm.states()?, structured)
+    output::states(&change_state::execute(change, vm)?, structured)
 }
 
 fn execute_command(exec: Execute, desktop: bool, vm: &Dockur, structured: bool) -> Result<bool> {
@@ -233,58 +239,70 @@ fn guest(
     vm: &Dockur,
     structured: bool,
 ) -> Result<bool> {
-    let request = GuestRequest {
-        action,
-        elevated: options.elevated,
-        timeout: Duration::from_secs(options.timeout.get()),
-    };
-    let id = run_guest::execute(&request, vm)?;
-    if detach {
-        if structured {
-            output::json(&json!({"id": id, "phase": "queued"}))?;
-        } else {
-            writeln!(io::stdout(), "{id}")?;
+    let request = GuestRequest::try_new(action, options.elevated, options.timeout_seconds)?;
+    match run_guest::execute(
+        &RunGuest {
+            guest: request,
+            detach,
+        },
+        vm,
+        &mut |id| {
+            if !structured && !detach {
+                eprintln!("job {id}");
+            }
+        },
+    )? {
+        RunGuestOk::Submitted(id) => {
+            if structured {
+                output::json(&json!({"id": id, "phase": "queued"}))?;
+            } else {
+                writeln!(io::stdout(), "{id}")?;
+            }
+            Ok(true)
         }
-        return Ok(true);
+        RunGuestOk::Finished(result) => output::job_result(&result, structured),
     }
-    if !structured {
-        eprintln!("job {id}");
-    }
-    let result = run_guest::wait(&id, vm, request.timeout + Duration::from_secs(30))?;
-    if result.succeeded() {
-        vm.finish_transfer(&id, &request)?;
-    }
-    show_result(&result, vm, structured)
 }
 
 fn jobs(command: JobsCommand, vm: &Dockur, structured: bool) -> Result<bool> {
     match command {
-        JobsCommand::List => output::jobs(&vm.jobs()?, structured)?,
+        JobsCommand::List => output::jobs(&list_jobs::execute((), vm)?, structured)?,
         JobsCommand::Show { id } => {
             if structured {
-                output::json(&vm.job(&id)?)?;
+                output::json(&get_job::execute(&id, vm)?)?;
             } else {
-                output::jobs(&[vm.job(&id)?], false)?;
+                output::jobs(&[get_job::execute(&id, vm)?], false)?;
             }
         }
         JobsCommand::Logs { id, tail } => {
-            let logs = vm.logs(&id, tail.get().min(64 * 1024 * 1024))?;
-            if structured {
-                output::json(&logs)?;
-            } else {
-                io::stdout().write_all(logs.stdout.as_bytes())?;
-                io::stderr().write_all(logs.stderr.as_bytes())?;
-            }
+            output::logs(
+                &get_job_logs::execute(
+                    &GetJobLogs {
+                        id,
+                        tail: tail.get(),
+                    },
+                    vm,
+                )?,
+                structured,
+            )?;
         }
-        JobsCommand::Wait { id, timeout } => {
-            return show_result(
-                &run_guest::wait(&id, vm, Duration::from_secs(timeout.get()))?,
-                vm,
+        JobsCommand::Wait {
+            id,
+            timeout_seconds,
+        } => {
+            return output::job_result(
+                &wait_for_job_output::execute(
+                    &WaitForJob {
+                        id,
+                        timeout: Duration::from_secs(timeout_seconds.into_inner()),
+                    },
+                    vm,
+                )?,
                 structured,
             );
         }
         JobsCommand::Cancel { id } => {
-            vm.cancel(&id)?;
+            cancel_job::execute(&id, vm)?;
             if structured {
                 output::json(&json!({"id": id, "cancellation_requested": true}))?;
             } else {
@@ -293,27 +311,4 @@ fn jobs(command: JobsCommand, vm: &Dockur, structured: bool) -> Result<bool> {
         }
     }
     Ok(true)
-}
-
-fn show_result(result: &JobInfo, vm: &Dockur, structured: bool) -> Result<bool> {
-    let logs = vm.logs(&result.id, 64 * 1024 * 1024)?;
-    if structured {
-        output::json(&json!({"job": result, "logs": logs}))?;
-    } else {
-        io::stdout().write_all(logs.stdout.as_bytes())?;
-        io::stderr().write_all(logs.stderr.as_bytes())?;
-        if !result.succeeded() {
-            eprintln!(
-                "job {}: {:?}, guest exit code {:?}{}",
-                result.id,
-                result.phase,
-                result.exit_code,
-                result
-                    .error
-                    .as_ref()
-                    .map_or(String::new(), |error| format!(": {error}"))
-            );
-        }
-    }
-    Ok(result.succeeded())
 }
