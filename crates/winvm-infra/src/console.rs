@@ -45,13 +45,17 @@ pub async fn run(
     let (stream, bridge) = tokio::io::duplex(64 * 1024);
     let (shutdown, stopped) = oneshot::channel();
     let transport = websocket::bridge(socket, bridge, stopped);
+    let mut held = HeldInput::default();
     tokio::pin!(transport);
     tokio::select! {
         result = &mut transport => result,
-        result = session(stream, input, events) => {
-            let releases = result?;
-            let _ = shutdown.send(releases);
-            timeout(INPUT_TIMEOUT, transport).await.context("console disconnect timed out")?
+        result = session(stream, input, events, &mut held) => {
+            let _ = shutdown.send(held.release_packet());
+            let disconnected = timeout(INPUT_TIMEOUT, transport)
+                .await
+                .context("console disconnect timed out")
+                .and_then(std::convert::identity);
+            result.and(disconnected)
         },
     }
 }
@@ -60,7 +64,8 @@ async fn session(
     stream: DuplexStream,
     mut input: mpsc::Receiver<Input>,
     events: mpsc::Sender<Event>,
-) -> Result<Vec<u8>> {
+    held: &mut HeldInput,
+) -> Result<()> {
     let client = timeout(CONNECTION_TIMEOUT, connect(stream))
         .await
         .context("console handshake timed out")??;
@@ -69,7 +74,6 @@ async fn session(
         .await
         .context("viewer closed")?;
     let mut framebuffer = Framebuffer::default();
-    let mut held = HeldInput::default();
     let mut refresh = interval(Duration::from_millis(16));
     refresh.set_missed_tick_behavior(MissedTickBehavior::Skip);
     loop {
@@ -77,8 +81,7 @@ async fn session(
             command = input.recv() => {
                 let command = command.unwrap_or(Input::Disconnect);
                 if matches!(command, Input::Disconnect) {
-                    client.close().await?;
-                    return Ok(held.release_packet());
+                    return Ok(());
                 }
                 for event in held.apply(command) {
                     send(&client, event).await?;

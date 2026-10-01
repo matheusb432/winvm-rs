@@ -47,10 +47,26 @@ struct Viewer {
 }
 
 struct Connection {
-    input: mpsc::Sender<Input>,
+    state: ConnectionState,
     task: iced::task::Handle,
-    stopping: bool,
 }
+
+enum ConnectionState {
+    Active(mpsc::Sender<Input>),
+    Stopping { status: String },
+}
+
+impl Connection {
+    fn input(&self) -> Option<&mpsc::Sender<Input>> {
+        match &self.state {
+            ConnectionState::Active(input) => Some(input),
+            ConnectionState::Stopping { .. } => None,
+        }
+    }
+}
+
+const DISCONNECTED_STATUS: &str = "Disconnected from the console. The VM was left running.";
+const INPUT_FAILED_STATUS: &str = "The console stopped accepting input. Reconnect to continue.";
 
 #[derive(Clone, Debug)]
 enum Message {
@@ -85,7 +101,7 @@ impl Viewer {
                     && self
                         .connection
                         .as_ref()
-                        .is_some_and(|connection| !connection.stopping) =>
+                        .is_some_and(|connection| connection.input().is_some()) =>
             {
                 match event {
                     console::Event::Connected => {
@@ -107,50 +123,28 @@ impl Viewer {
             Message::Finished(generation, result)
                 if generation == self.generation && self.connection.is_some() =>
             {
-                let stopping = self
-                    .connection
-                    .take()
-                    .is_some_and(|connection| connection.stopping);
-                self.desktop = None;
-                self.status = match result {
-                    Err(error) if !stopping => format!("{error:#}"),
-                    _ => "Disconnected from the console. The VM was left running.".into(),
-                };
-                if self.exiting {
-                    return iced::exit();
-                }
+                return self.finish(result);
             }
             Message::Input(input) => {
-                if let Some(connection) = &self.connection
-                    && !connection.stopping
-                    && connection.input.try_send(input).is_err()
+                if let Some(input_channel) = self.connection.as_ref().and_then(Connection::input)
+                    && input_channel.try_send(input).is_err()
                 {
-                    connection.task.abort();
-                    self.connection = None;
-                    self.desktop = None;
-                    self.status =
-                        "The console stopped accepting input. Reconnect to continue.".into();
+                    return self.disconnect(INPUT_FAILED_STATUS);
                 }
             }
             Message::Close => {
                 self.exiting = true;
-                return self.disconnect();
+                return self.disconnect(DISCONNECTED_STATUS);
             }
-            Message::Disconnect => return self.disconnect(),
+            Message::Disconnect => return self.disconnect(DISCONNECTED_STATUS),
             Message::StopTimeout(generation)
                 if generation == self.generation
                     && self
                         .connection
                         .as_ref()
-                        .is_some_and(|connection| connection.stopping) =>
+                        .is_some_and(|connection| connection.input().is_none()) =>
             {
-                if let Some(connection) = self.connection.take() {
-                    connection.task.abort();
-                }
-                self.status = "Disconnected from the console. The VM was left running.".into();
-                if self.exiting {
-                    return iced::exit();
-                }
+                return self.finish(Ok(()));
             }
             _ => {}
         }
@@ -180,16 +174,35 @@ impl Viewer {
         });
         let (task, handle) = Task::run(stream, std::convert::identity).abortable();
         self.connection = Some(Connection {
-            input,
+            state: ConnectionState::Active(input),
             task: handle.abort_on_drop(),
-            stopping: false,
         });
         self.desktop = None;
         self.status = "Connecting to the Windows console…".into();
         task
     }
 
-    fn disconnect(&mut self) -> Task<Message> {
+    fn finish(&mut self, result: Result<(), Arc<anyhow::Error>>) -> Task<Message> {
+        let Some(connection) = self.connection.take() else {
+            return Task::none();
+        };
+        connection.task.abort();
+        self.desktop = None;
+        self.status = match connection.state {
+            ConnectionState::Stopping { status } => status,
+            ConnectionState::Active(_) => match result {
+                Err(error) => format!("{error:#}"),
+                Ok(()) => DISCONNECTED_STATUS.into(),
+            },
+        };
+        if self.exiting {
+            iced::exit()
+        } else {
+            Task::none()
+        }
+    }
+
+    fn disconnect(&mut self, status: &str) -> Task<Message> {
         let Some(connection) = &mut self.connection else {
             return if self.exiting {
                 iced::exit()
@@ -197,9 +210,13 @@ impl Viewer {
                 Task::none()
             };
         };
-        connection.stopping = true;
+        if connection.input().is_none() {
+            return Task::none();
+        }
+        connection.state = ConnectionState::Stopping {
+            status: status.into(),
+        };
         self.desktop = None;
-        let _ = connection.input.try_send(Input::Disconnect);
         self.status = "Disconnecting…".into();
         let generation = self.generation;
         Task::perform(
@@ -243,5 +260,76 @@ impl Viewer {
             text("This is the same display as the browser viewer. Start the VM with winvm-rs up if it is stopped.").size(14),
         ].spacing(20).max_width(560))
             .padding(32).center_x(Fill).center_y(Fill).into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::Ipv4Addr;
+
+    use winvm_infra::console::Operation;
+
+    use super::*;
+
+    fn connected_viewer() -> (Viewer, mpsc::Receiver<Input>, iced::task::Handle) {
+        let (input, receiver) = mpsc::channel(1);
+        let (_, handle) = Task::<Message>::none().abortable();
+        let viewer = Viewer {
+            address: (Ipv4Addr::LOCALHOST, 0).into(),
+            status: "Connected".into(),
+            connection: Some(Connection {
+                state: ConnectionState::Active(input),
+                task: handle.clone().abort_on_drop(),
+            }),
+            generation: 2,
+            desktop: None,
+            exiting: false,
+        };
+        (viewer, receiver, handle)
+    }
+
+    #[tokio::test]
+    async fn full_input_queue_drains_before_disconnect_and_preserves_the_reason() {
+        let (mut viewer, mut input, handle) = connected_viewer();
+        let _ = viewer.update(Message::Input(Input::Operations(vec![
+            Operation::KeyPressed(0x61),
+        ])));
+        let _ = viewer.update(Message::Input(Input::Operations(vec![
+            Operation::KeyReleased(0x61),
+        ])));
+        assert!(!handle.is_aborted());
+        assert!(viewer.connection.is_some());
+        assert!(matches!(input.recv().await, Some(Input::Operations(_))));
+        assert!(input.recv().await.is_none());
+
+        let _ = viewer.update(Message::Disconnect);
+        let _ = viewer.update(Message::Finished(1, Ok(())));
+        let _ = viewer.update(Message::Event(2, console::Event::Connected));
+        assert_eq!(viewer.status, "Disconnecting…");
+        assert!(!handle.is_aborted());
+
+        let _ = viewer.update(Message::Finished(2, Ok(())));
+        assert!(handle.is_aborted());
+        assert!(viewer.connection.is_none());
+        assert_eq!(viewer.status, INPUT_FAILED_STATUS);
+    }
+
+    #[tokio::test]
+    async fn closing_waits_for_disconnect_and_ignores_stale_timeouts() {
+        let (mut viewer, mut input, handle) = connected_viewer();
+        let _ = viewer.update(Message::StopTimeout(2));
+        assert!(!handle.is_aborted());
+
+        let _ = viewer.update(Message::Close);
+        assert!(viewer.exiting);
+        assert!(input.recv().await.is_none());
+        assert!(!handle.is_aborted());
+
+        let _ = viewer.update(Message::StopTimeout(1));
+        assert!(viewer.connection.is_some());
+        let _ = viewer.update(Message::StopTimeout(2));
+        assert!(handle.is_aborted());
+        assert!(viewer.connection.is_none());
+        assert_eq!(viewer.status, DISCONNECTED_STATUS);
     }
 }

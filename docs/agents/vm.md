@@ -33,6 +33,8 @@ It displays the same QEMU console as the browser, including boot and Windows set
 Use shared VNC access so opening it does not disconnect other viewers.
 Viewer input goes directly to QEMU, independently of the guest job protocol; coordinate it with browser users and guest automation.
 Keep connection attempts bounded and release held input on focus loss or disconnect.
+Release held input before closing a still-writable transport after a display-decoding failure; preserve the original failure for the viewer.
+Viewer disconnects close the input channel so queued input can drain before releases; a full input queue follows the same bounded shutdown path.
 Closing the viewer must leave VM power and disks unchanged.
 
 `ui tree` lists top-level desktop windows as JSON.

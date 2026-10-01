@@ -38,44 +38,9 @@ async fn journey() -> Result<()> {
         server.update.send(server::Update::Resize).await?;
         let frame = next_frame(&mut frames, 2, 1).await?;
         assert_eq!(&frame.rgba[..], &[255, 0, 0, 255, 0, 255, 0, 255]);
-        input
-            .send(Input::Operations(vec![
-                Operation::KeyPressed(0x61),
-                Operation::MouseButtonPressed(MouseButton::Right),
-            ]))
-            .await?;
-        assert_eq!(
-            server.input.recv().await,
-            Some(server::InputEvent::Key {
-                down: true,
-                symbol: 0x61
-            })
-        );
-        assert_eq!(
-            server.input.recv().await,
-            Some(server::InputEvent::Pointer {
-                buttons: 4,
-                x: 123,
-                y: 45
-            })
-        );
+        hold_input(&input, &mut server.input).await?;
         input.send(Input::Disconnect).await?;
-        assert_eq!(
-            server.input.recv().await,
-            Some(server::InputEvent::Key {
-                down: false,
-                symbol: 0x61
-            })
-        );
-        assert_eq!(
-            server.input.recv().await,
-            Some(server::InputEvent::Pointer {
-                buttons: 0,
-                x: 123,
-                y: 45
-            })
-        );
-        assert_eq!(server.input.recv().await, Some(server::InputEvent::Closed));
+        assert_released_and_closed(&mut server.input).await;
         Ok::<_, anyhow::Error>(())
     };
     let (client, journey) = tokio::join!(client, journey);
@@ -136,6 +101,55 @@ async fn exercise_input(
     Ok(())
 }
 
+async fn hold_input(
+    input: &mpsc::Sender<Input>,
+    received: &mut mpsc::Receiver<server::InputEvent>,
+) -> Result<()> {
+    input
+        .send(Input::Operations(vec![
+            Operation::MouseMove { x: 123, y: 45 },
+            Operation::KeyPressed(0x61),
+            Operation::MouseButtonPressed(MouseButton::Right),
+        ]))
+        .await?;
+    for expected in [
+        server::InputEvent::Pointer {
+            buttons: 0,
+            x: 123,
+            y: 45,
+        },
+        server::InputEvent::Key {
+            down: true,
+            symbol: 0x61,
+        },
+        server::InputEvent::Pointer {
+            buttons: 4,
+            x: 123,
+            y: 45,
+        },
+    ] {
+        assert_eq!(received.recv().await, Some(expected));
+    }
+    Ok(())
+}
+
+async fn assert_released_and_closed(received: &mut mpsc::Receiver<server::InputEvent>) {
+    for expected in [
+        server::InputEvent::Key {
+            down: false,
+            symbol: 0x61,
+        },
+        server::InputEvent::Pointer {
+            buttons: 0,
+            x: 123,
+            y: 45,
+        },
+        server::InputEvent::Closed,
+    ] {
+        assert_eq!(received.recv().await, Some(expected));
+    }
+}
+
 async fn next_frame(frames: &mut mpsc::Receiver<Event>, width: u16, height: u16) -> Result<Frame> {
     loop {
         if let Event::Frame(frame) = frames.recv().await.context("missing console frame")?
@@ -150,14 +164,21 @@ async fn next_frame(frames: &mut mpsc::Receiver<Event>, width: u16, height: u16)
 }
 
 #[tokio::test]
-async fn invalid_rectangles_stop_the_connection() -> Result<()> {
-    let server = server::start().await?;
-    let (_input, commands) = mpsc::channel(1);
+async fn invalid_rectangles_release_held_input_before_disconnect() -> Result<()> {
+    let mut server = server::start().await?;
+    let (input, commands) = mpsc::channel(1);
     let (events, mut frames) = mpsc::channel(1);
     let client = Box::pin(console::run(server.address, commands, events));
     let journey = async {
+        assert!(matches!(frames.recv().await, Some(Event::Connected)));
+        assert_eq!(
+            server.input.recv().await,
+            Some(server::InputEvent::Shared(true))
+        );
         next_frame(&mut frames, 640, 360).await?;
+        hold_input(&input, &mut server.input).await?;
         server.update.send(server::Update::InvalidRectangle).await?;
+        assert_released_and_closed(&mut server.input).await;
         Ok::<_, anyhow::Error>(())
     };
     let (client, journey) = timeout(Duration::from_secs(10), async {
@@ -165,6 +186,12 @@ async fn invalid_rectangles_stop_the_connection() -> Result<()> {
     })
     .await?;
     journey?;
-    assert!(client.is_err());
+    let error = client
+        .err()
+        .context("invalid rectangles must terminate the console")?;
+    assert!(
+        format!("{error:#}").contains("decode VM console"),
+        "{error:#}"
+    );
     Ok(())
 }
