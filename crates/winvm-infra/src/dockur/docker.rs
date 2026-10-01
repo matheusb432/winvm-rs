@@ -171,7 +171,7 @@ impl Dockur {
             format!("{}:{}:3389/udp", settings.bind, settings.rdp_port),
         ]
         .into_iter()
-        .chain(settings.port_mappings()?)
+        .chain(settings.port_mappings())
         {
             args.extend(["--publish".into(), mapping]);
         }

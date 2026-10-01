@@ -24,7 +24,7 @@ pub(super) struct Settings {
     pub(super) bind: Ipv4Addr,
     pub(super) web_port: NonZeroU16,
     pub(super) rdp_port: NonZeroU16,
-    pub(super) publish: Vec<String>,
+    publish: Vec<PortMapping>,
     pub(super) readiness_timeout: u64,
 }
 
@@ -142,46 +142,79 @@ impl Settings {
             (1..=7200).contains(&self.readiness_timeout),
             "readiness_timeout must be between 1 and 7200 seconds"
         );
-        self.port_mappings()?;
+        for mapping in &self.publish {
+            ensure!(
+                mapping.host_port != self.web_port && mapping.host_port != self.rdp_port,
+                "publish conflicts with a VM control port: {}",
+                mapping.host_port
+            );
+        }
         Ok(())
     }
 
-    pub(super) fn port_mappings(&self) -> Result<Vec<String>> {
+    pub(super) fn port_mappings(&self) -> Vec<String> {
         self.publish
             .iter()
-            .map(|value| {
-                let (ports, protocol) = value.split_once('/').unwrap_or((value, "tcp"));
-                ensure!(
-                    matches!(protocol, "tcp" | "udp"),
-                    "invalid protocol in publish: {value}"
-                );
-                let fields: Vec<_> = ports.split(':').collect();
-                let (address, host, guest) = match fields.as_slice() {
-                    [host, guest] => (self.bind, *host, *guest),
-                    [address, host, guest] => (
-                        address
-                            .parse::<Ipv4Addr>()
-                            .context("publish addresses must be IPv4")?,
-                        *host,
-                        *guest,
-                    ),
-                    _ => anyhow::bail!(
-                        "publish must be [IPv4:]host-port:guest-port[/tcp|udp]: {value}"
-                    ),
+            .map(|mapping| {
+                let address = mapping.address.unwrap_or(self.bind);
+                let protocol = match mapping.protocol {
+                    PortProtocol::Tcp => "tcp",
+                    PortProtocol::Udp => "udp",
                 };
-                let host = host
-                    .parse::<NonZeroU16>()
-                    .context("invalid published host port")?;
-                let guest = guest
-                    .parse::<NonZeroU16>()
-                    .context("invalid published guest port")?;
-                ensure!(
-                    host != self.web_port && host != self.rdp_port,
-                    "publish conflicts with a VM control port: {host}"
-                );
-                Ok(format!("{address}:{host}:{guest}/{protocol}"))
+                format!(
+                    "{address}:{}:{}/{protocol}",
+                    mapping.host_port, mapping.guest_port
+                )
             })
             .collect()
+    }
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(try_from = "String")]
+struct PortMapping {
+    address: Option<Ipv4Addr>,
+    host_port: NonZeroU16,
+    guest_port: NonZeroU16,
+    protocol: PortProtocol,
+}
+
+#[derive(Debug)]
+enum PortProtocol {
+    Tcp,
+    Udp,
+}
+
+impl TryFrom<String> for PortMapping {
+    type Error = anyhow::Error;
+
+    fn try_from(value: String) -> Result<Self> {
+        let (ports, protocol) = value.split_once('/').unwrap_or((&value, "tcp"));
+        let protocol = match protocol {
+            "tcp" => PortProtocol::Tcp,
+            "udp" => PortProtocol::Udp,
+            _ => anyhow::bail!("invalid protocol in publish: {value}"),
+        };
+        let fields: Vec<_> = ports.split(':').collect();
+        let (address, host, guest) = match fields.as_slice() {
+            [host, guest] => (None, *host, *guest),
+            [address, host, guest] => (
+                Some(
+                    address
+                        .parse::<Ipv4Addr>()
+                        .context("publish addresses must be IPv4")?,
+                ),
+                *host,
+                *guest,
+            ),
+            _ => anyhow::bail!("publish must be [IPv4:]host-port:guest-port[/tcp|udp]: {value}"),
+        };
+        Ok(Self {
+            address,
+            host_port: host.parse().context("invalid published host port")?,
+            guest_port: guest.parse().context("invalid published guest port")?,
+            protocol,
+        })
     }
 }
 
@@ -198,6 +231,12 @@ mod tests {
             "unknown = true",
             "web_port = 3389",
             "publish = ['8006:80']",
+            "publish = ['3389:80/udp']",
+            "publish = ['8080:80/sctp']",
+            "publish = ['0:80']",
+            "publish = ['8080:65536']",
+            "publish = ['::1:8080:80']",
+            "publish = ['8080']",
         ] {
             fs::write(dir.path().join("config.toml"), text).unwrap();
             assert!(DockurConfig::read(dir.path().to_owned()).is_err(), "{text}");
@@ -210,7 +249,7 @@ mod tests {
         let settings: Settings =
             toml::from_str("publish = ['8080:3000', '0.0.0.0:9000:9000/udp']").unwrap();
         assert_eq!(
-            settings.port_mappings().unwrap(),
+            settings.port_mappings(),
             ["127.0.0.1:8080:3000/tcp", "0.0.0.0:9000:9000/udp"]
         );
     }
