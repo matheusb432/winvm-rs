@@ -6,12 +6,12 @@ lockfile = true
 locked = true
 
 [env]
-RUSTFMT = { value = "{{ exec(command='rustup which rustfmt --toolchain nightly-2026-06-23') }}", tools = true }
+RUSTFMT = { value = "{{ exec(command='rustup which rustfmt --toolchain nightly') }}", tools = true }
 
 [tools]
 rust = [
   { version = "stable", profile = "minimal", components = ["clippy", "rustfmt", "llvm-tools"] },
-  { version = "nightly-2026-06-23", profile = "minimal", components = ["rustfmt"] },
+  { version = "nightly", profile = "minimal", components = ["rustfmt"] },
 ]
 just = "1.56.0"
 taplo = "0.10.0"
