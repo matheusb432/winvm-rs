@@ -28,6 +28,8 @@ Use `just run ...` to run the CLI from this checkout without installing it.
 
 ## Disk states
 
+Reuse an existing state for ordinary work: install, test, and remove the app in place. Clone only when the work explicitly requires absolute isolation, such as a clean-install check against an untouched image. Each clone copies a full Windows disk.
+
 ```bash
 winvm-rs down
 winvm-rs state clone clean-win11 app-test

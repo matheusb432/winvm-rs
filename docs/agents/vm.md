@@ -2,6 +2,7 @@
 
 ## State transitions
 
+Reuse an existing state for ordinary work; clone only when the work explicitly requires absolute isolation.
 Clone, import, switch, reset, and remove only while the VM is stopped.
 Creating an empty state must not interrupt a running VM.
 
