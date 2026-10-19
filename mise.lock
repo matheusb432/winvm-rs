@@ -139,7 +139,7 @@ url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/487015974"
 provenance = "github-attestations"
 
 [[tools.rust]]
-version = "nightly"
+version = "nightly-2026-10-19"
 backend = "core:rust"
 
 [tools.rust.options]
