@@ -139,19 +139,11 @@ url_api = "https://api.github.com/repos/rvben/rumdl/releases/assets/487015974"
 provenance = "github-attestations"
 
 [[tools.rust]]
-version = "nightly-2026-10-19"
-backend = "core:rust"
-
-[tools.rust.options]
-components = "rustfmt"
-profile = "minimal"
-
-[[tools.rust]]
 version = "stable"
 backend = "core:rust"
 
 [tools.rust.options]
-components = "clippy,llvm-tools,rustfmt"
+components = "clippy,rustfmt"
 profile = "minimal"
 
 [[tools.taplo]]

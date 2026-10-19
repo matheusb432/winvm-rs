@@ -5,14 +5,8 @@ auto_install = false
 lockfile = true
 locked = true
 
-[env]
-RUSTFMT = { value = "{{ exec(command='rustup which rustfmt --toolchain nightly-2026-10-19') }}", tools = true }
-
 [tools]
-rust = [
-  { version = "stable", profile = "minimal", components = ["clippy", "rustfmt", "llvm-tools"] },
-  { version = "nightly-2026-10-19", profile = "minimal", components = ["rustfmt"] },
-]
+rust = { version = "stable", profile = "minimal", components = ["clippy", "rustfmt"] }
 just = "1.56.0"
 taplo = "0.10.0"
 rumdl = "0.2.41"
