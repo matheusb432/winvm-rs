@@ -4,7 +4,7 @@
 
 Keep Just recipes as native tool forwarders and xtask limited to repository-specific automation that needs Rust.
 
-`just bootstrap` converges Mise tools and runs setup.
+Development tools come from the machine's global toolset on `PATH`; Rust comes from rustup and `rust-toolchain.toml`.
 `just setup` fetches Cargo dependencies and refreshes the generated Claude skill bridge.
 Build and run recipes use native Cargo release commands; installation recipes use Cargo's installation model.
 Use `just gui` to run the native console viewer, `just build-gui` to build it, and `just install-gui` to install it alongside the CLI.

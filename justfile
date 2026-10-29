@@ -20,11 +20,6 @@ build-gui:
 install-gui *args:
     cargo install --path crates/winvm-gui --root "${WINVM_RS_INSTALL_ROOT:-$HOME/.local}" --force "$@"
 
-# Converge developer tools, then hydrate the checkout.
-[group('build')]
-bootstrap *args:
-    mise bootstrap --yes "$@"
-
 # Fetch dependencies and refresh the generated Claude skill bridge.
 [group('build')]
 setup *args:
@@ -50,11 +45,6 @@ uninstall *args:
 # Verify the checkout and build release artifacts.
 [group('build')]
 ship: check test build build-gui
-
-# Report missing tools declared by this checkout.
-[group('quality')]
-doctor:
-    @mise ls --local --missing --locked --no-header
 
 # Format Rust, TOML, and Markdown.
 [group('quality')]

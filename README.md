@@ -6,10 +6,10 @@ Ordinary commands preserve the VM and leave it running. Installed tools and appl
 
 ## Start here
 
-Install Docker and enable access to `/dev/kvm` and `/dev/net/tun` on your Linux host. The CLI requires a local Docker Unix socket; remote contexts and Docker Desktop are outside its runtime scope.
+Install Docker and enable access to `/dev/kvm` and `/dev/net/tun` on your Linux host. The CLI requires a local Docker Unix socket; remote contexts and Docker Desktop are outside its runtime scope. Development recipes take their tools from the machine's global toolset on `PATH`; Rust comes from rustup and `rust-toolchain.toml`.
 
 ```bash
-just bootstrap
+just setup
 just check
 just test
 just install
@@ -209,7 +209,7 @@ The old `create` and destructive `test` commands, implicit `send` directory, gol
 
 ## Development
 
-`just fmt` formats Rust, TOML, and Markdown. `just check` runs formatting, Clippy, ast-grep, and the typed package dependency gate. `just test` and `just coverage` forward selectors directly to Nextest. `xtask` only owns the dependency gate; Cargo, Mise, and the formatters own their native operations.
+`just fmt` formats Rust, TOML, and Markdown. `just check` runs formatting, Clippy, ast-grep, and the typed package dependency gate. `just test` and `just coverage` forward selectors directly to Nextest. `xtask` only owns the dependency gate; Cargo and the formatters own their native operations.
 
 ```bash
 just test -p winvm-application
@@ -219,6 +219,6 @@ WINVM_RS_LIVE_HOME=/absolute/disposable/home just test-vm
 
 The opt-in live test requires a prepared selected state with the current helper and leaves it running. It installs a small test executable into a unique user directory and checks real Windows arguments, identity, transfers, UTF-8 scripts, rejected request signatures, altered uploads, process cleanup, GUI launches, and screenshots. It also opens Notepad, clicks its editor, types and saves Unicode text, and invokes a menu by name. Set `WINVM_RS_LIVE_ARTIFACTS` to retain its screenshots. It never resets disks. Default `just test` runs without Docker or a VM.
 
-Developer tooling supports Linux and Windows through Git Bash/MSYS2. VM management runs on local Linux. `just update` refreshes the Cargo-managed installation; `just uninstall` removes it. The retired `just winvm ...`, `just setup-all`, and `just test coverage` spellings are replaced by root recipes, `just bootstrap`, and `just coverage`.
+Developer tooling supports Linux and Windows through Git Bash/MSYS2. VM management runs on local Linux. `just update` refreshes the Cargo-managed installation; `just uninstall` removes it. The retired `just winvm ...`, `just setup-all`, and `just test coverage` spellings are replaced by root recipes, `just setup`, and `just coverage`.
 
 Exit codes remain **0** for success, **1** for operational or guest failure, and **2** for clap usage errors. `--json` emits machine-readable results on stdout and operational errors on stderr; clap usage diagnostics remain text. Foreground guest failures include the native exit code in the JSON result.
