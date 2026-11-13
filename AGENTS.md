@@ -5,7 +5,7 @@ Keep application-specific release workflows as composable guest commands or scri
 
 ## Repository rules
 
-- Invoke `technical-writing-voice` before writing any file and `coding-principles` before writing, reviewing, or refactoring code.
+- Invoke `technical-writing-voice` before writing any file.
 - Respond in English.
   Assume a solo-dev project with authority for refactors and dependency choices.
 - Preserve VM disks and unrelated power states.
