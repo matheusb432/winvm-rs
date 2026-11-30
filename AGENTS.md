@@ -5,9 +5,7 @@ Keep application-specific release workflows as composable guest commands or scri
 
 ## Repository rules
 
-- Invoke `technical-writing-voice` before writing any file.
 - Respond in English.
-  Assume a solo-dev project with authority for refactors and dependency choices.
 - Preserve VM disks and unrelated power states.
   Fresh installation, cloning, switching, reset, and deletion are explicit state operations; never restore disks as a side effect of testing an app.
 - Linux compatibility is required.
@@ -24,8 +22,6 @@ Keep application-specific release workflows as composable guest commands or scri
   Keep provenance out of active code.
 - When changing a documented contract, update its guidance in the same change.
   Describe stable responsibilities and contracts rather than source-file inventories.
-- Commit completed work atomically.
-  Never push.
 
 ## Task guidance
 

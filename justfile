@@ -95,7 +95,7 @@ test-vm *args:
 [group('quality')]
 coverage *args:
     @cargo llvm-cov nextest "$@"
-    @cargo clean --target-dir target/llvm-cov-target
+    @cargo llvm-cov clean
 
 # Run the release CLI, building when needed.
 [group('run')]
